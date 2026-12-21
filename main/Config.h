@@ -1,0 +1,256 @@
+#pragma once
+
+#include <Arduino.h>
+#include <math.h>
+
+#define LYRION_VERSION "1.0.0-dev"
+#define LYRION_DEVICE  "Lyrion S3"
+
+// ============================================================
+// DISPLAY
+// ============================================================
+
+constexpr uint8_t TFT_CS   = 10;
+constexpr uint8_t TFT_DC   = 9;
+constexpr uint8_t TFT_RST  = 14;
+constexpr uint8_t TFT_MOSI = 11;
+constexpr uint8_t TFT_SCK  = 12;
+constexpr uint8_t TFT_BL   = 21;
+constexpr uint8_t TFT_ROTATION = 3;
+
+constexpr int SCREEN_W = 320;
+constexpr int SCREEN_H = 240;
+
+// ============================================================
+// BUTTONS
+// ============================================================
+
+constexpr uint8_t BTN_BACK = 4;
+constexpr uint8_t BTN_UP   = 5;
+constexpr uint8_t BTN_OK   = 6;
+constexpr uint8_t BTN_DOWN = 7;
+
+constexpr uint32_t DEBOUNCE_MS = 30;
+constexpr uint32_t REPEAT_DELAY_MS = 450;
+constexpr uint32_t REPEAT_MS = 100;
+
+// ============================================================
+// HARDWARE
+// ============================================================
+
+constexpr uint8_t TC_ADC = 1;
+
+constexpr int FAN1_PIN = 2;
+constexpr int FAN2_PIN = -1;
+
+constexpr int BUZZER_PIN = -1;
+
+constexpr bool FAN_PWM_VALIDATED = false;
+
+constexpr uint8_t STOCK_SET  = 15;
+constexpr uint8_t STOCK_ENT  = 16;
+constexpr uint8_t STOCK_UP   = 17;
+constexpr uint8_t STOCK_DOWN = 18;
+
+constexpr int STOCK_MIN = 0;
+constexpr int STOCK_MAX = 400;
+
+constexpr uint32_t STOCK_PRESS_MS = 30;
+constexpr uint32_t STOCK_GAP_MS = 50;
+
+// ============================================================
+// TEMPERATURE
+// ============================================================
+
+constexpr float DIVIDER_TOP = 10000.0f;
+constexpr float DIVIDER_BOTTOM = 15000.0f;
+
+constexpr float TEMP_OFFSET_MV = 500.0f;
+constexpr float TEMP_MV_PER_C = 5.0f;
+constexpr float ADC_SCALE = 1.02f;
+
+constexpr float FILTER_ALPHA = 0.15f;
+
+constexpr uint8_t ADC_SAMPLES = 32;
+constexpr uint32_t SENSOR_INTERVAL_MS = 250;
+
+constexpr float SENSOR_MIN_C = -10.0f;
+constexpr float SENSOR_MAX_C = 500.0f;
+
+// ============================================================
+// STORAGE
+// ============================================================
+
+constexpr uint16_t GRAPH_CAPACITY = 600;
+constexpr uint8_t MAX_POINTS = 24;
+constexpr uint8_t MAX_PROFILES = 16;
+constexpr uint8_t MAX_LOGS = 12;
+
+constexpr uint32_t MAX_DURATION_S = 172800UL;
+
+// ============================================================
+// COLORS
+// ============================================================
+
+constexpr uint16_t rgb565(
+  uint8_t r,
+  uint8_t g,
+  uint8_t b
+) {
+  return ((r & 0xF8) << 8) |
+         ((g & 0xFC) << 3) |
+         (b >> 3);
+}
+
+namespace Theme {
+  constexpr uint16_t BG =
+    rgb565(10,13,12);
+
+  constexpr uint16_t PANEL =
+    rgb565(17,22,20);
+
+  constexpr uint16_t HEADER =
+    rgb565(21,27,24);
+
+  constexpr uint16_t SELECTED =
+    rgb565(22,51,38);
+
+  constexpr uint16_t GREEN =
+    rgb565(85,230,155);
+
+  constexpr uint16_t WHITE =
+    rgb565(237,243,239);
+
+  constexpr uint16_t MUTED =
+    rgb565(147,164,155);
+
+  constexpr uint16_t DIM =
+    rgb565(86,105,94);
+
+  constexpr uint16_t BORDER =
+    rgb565(41,51,46);
+
+  constexpr uint16_t GRID =
+    rgb565(34,47,40);
+
+  constexpr uint16_t PURPLE =
+    rgb565(180,154,250);
+
+  constexpr uint16_t BLUE =
+    rgb565(100,181,246);
+
+  constexpr uint16_t AMBER =
+    rgb565(255,175,82);
+
+  constexpr uint16_t RED =
+    rgb565(255,98,98);
+
+  constexpr uint16_t HOT_ZONE =
+    rgb565(32,24,22);
+}
+
+// ============================================================
+// APPLICATION STATES
+// ============================================================
+
+enum class Screen : uint8_t {
+  HOME,
+  REFLOW,
+  BAKE,
+  DEVICE_TEST,
+  MANUAL,
+  PREHEATER,
+  GRAPH,
+  SIMULATION,
+  CALIBRATION,
+  OFFSET,
+  CHARACTERIZE,
+  HISTORY,
+  FAN,
+  WIFI,
+  SETTINGS,
+  DEVICE_INFO,
+  FIRMWARE,
+  STOCK_SYNC
+};
+
+enum class Mode : uint8_t {
+  REFLOW,
+  BAKE,
+  DEVICE_TEST,
+  PREHEATER,
+  GRAPH,
+  CHARACTERIZE
+};
+
+enum class RunState : uint8_t {
+  IDLE,
+  PREVIEW,
+  CONFIRM,
+  RUNNING,
+  COMPLETE,
+  STOPPED,
+  FAULT
+};
+
+enum class Key : uint8_t {
+  NONE,
+  UP,
+  DOWN,
+  OK,
+  BACK
+};
+
+inline const char* runStateName(RunState s) {
+  switch (s) {
+    case RunState::IDLE:     return "IDLE";
+    case RunState::PREVIEW:  return "PREVIEW";
+    case RunState::CONFIRM:  return "CONFIRM";
+    case RunState::RUNNING:  return "TRACKING";
+    case RunState::COMPLETE: return "COMPLETE";
+    case RunState::STOPPED:  return "STOPPED";
+    case RunState::FAULT:    return "FAULT";
+  }
+
+  return "UNKNOWN";
+}
+
+inline const char* modeName(Mode mode) {
+  switch (mode) {
+    case Mode::REFLOW:       return "REFLOW";
+    case Mode::BAKE:         return "BAKE";
+    case Mode::DEVICE_TEST:  return "DEVICE TEST";
+    case Mode::PREHEATER:    return "PREHEATER";
+    case Mode::GRAPH:        return "LIVE GRAPH";
+    case Mode::CHARACTERIZE: return "THERMAL TEST";
+  }
+
+  return "UNKNOWN";
+}
+
+inline void formatTime(
+  uint32_t seconds,
+  char* out,
+  size_t length
+) {
+  uint32_t hours = seconds / 3600UL;
+  uint32_t minutes = (seconds / 60UL) % 60UL;
+  uint32_t secs = seconds % 60UL;
+
+  if (hours > 0) {
+    snprintf(
+      out, length,
+      "%02lu:%02lu:%02lu",
+      (unsigned long)hours,
+      (unsigned long)minutes,
+      (unsigned long)secs
+    );
+  } else {
+    snprintf(
+      out, length,
+      "%02lu:%02lu",
+      (unsigned long)minutes,
+      (unsigned long)secs
+    );
+  }
+}

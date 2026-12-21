@@ -1,0 +1,41 @@
+# Local-only research, notes and scratch files
+research/
+notes/
+project-notes.md
+notes.md
+*-notes.md
+scratch/
+tmp/
+temp/
+*.tmp
+*.bak
+*.log
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor / IDE local state
+.vscode/
+.idea/
+*.code-workspace
+
+# Development caches and build output
+.pio/
+.pioenvs/
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+build/
+dist/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+secrets/
+*.local
