@@ -811,7 +811,8 @@ void handleProcessKey(Key key) {
     if (key == Key::BACK) {
       runtime.stop(
         storage,
-        RunState::STOPPED
+        RunState::STOPPED,
+        &hardware
       );
     }
 

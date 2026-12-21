@@ -2110,7 +2110,11 @@ private:
 
         drawFooter(
           storage.logging ? tr(langIndex, TextId::LOGGING) : tr(langIndex, TextId::NO_LOG),
-          rt.simulated ? tr(langIndex, TextId::SIM_MODE) : tr(langIndex, TextId::TRACK_ONLY),
+          rt.simulated
+            ? tr(langIndex, TextId::SIM_MODE)
+            : (rt.hasTarget() && rt.closedLoopEnabled)
+              ? (hw.stockKnown ? String("AUTO LOOP") : String("FAN ONLY"))
+              : tr(langIndex, TextId::TRACK_ONLY),
           tr(langIndex, TextId::HINT_BACK_STOP)
         );
 

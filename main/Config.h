@@ -3,7 +3,7 @@
 #include <Arduino.h>
 #include <math.h>
 
-#define LYRION_VERSION "1.0.0"
+#define LYRION_VERSION "1.0.1"
 #define LYRION_DEVICE  "Lyrion S3"
 
 // ============================================================
@@ -45,7 +45,7 @@ constexpr int FAN2_PIN = -1;
 
 constexpr int BUZZER_PIN = -1;
 
-constexpr bool FAN_PWM_VALIDATED = false;
+constexpr bool FAN_PWM_VALIDATED = true;
 
 constexpr uint8_t STOCK_SET  = 15;
 constexpr uint8_t STOCK_ENT  = 16;
@@ -57,6 +57,30 @@ constexpr int STOCK_MAX = 400;
 
 constexpr uint32_t STOCK_PRESS_MS = 30;
 constexpr uint32_t STOCK_GAP_MS = 50;
+
+// ============================================================
+// CLOSED-LOOP CONTROL
+// ============================================================
+
+// Minimum delay between automated setpoint moves on the stock
+// controller so it can respond without spamming its buttons.
+constexpr uint32_t CTRL_INTERVAL_MS = 3500;
+
+// Minimum change worth sending (degrees C) and max jump per
+// command so button-pulse bursts stay short.
+constexpr int16_t CTRL_MIN_STEP_C = 5;
+constexpr int16_t CTRL_MAX_STEP_C = 40;
+
+// Feedforward lookahead along the profile curve (seconds) for
+// ramping modes (Reflow) and PD gains mapped to setpoint bias.
+constexpr float CTRL_LOOKAHEAD_S = 8.0f;
+constexpr float CTRL_KP = 1.6f;
+constexpr float CTRL_KD = 3.0f;
+
+// Proportional PWM fan cooling thresholds.
+constexpr float FAN_ON_ERROR_C = 3.0f;
+constexpr float FAN_FULL_ERROR_C = 18.0f;
+constexpr uint8_t FAN_MIN_PCT = 25;
 
 // ============================================================
 // TEMPERATURE

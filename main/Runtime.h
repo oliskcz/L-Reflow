@@ -38,6 +38,10 @@ public:
   uint8_t simulationSpeed = 10;
   uint16_t timeScale = 100;
 
+  // Automatic closed-loop setpoint + proportional fan control.
+  bool closedLoopEnabled = true;
+  int16_t commandedSetpoint = 0;
+
   GraphSample samples[GRAPH_CAPACITY];
 
   uint16_t sampleCount = 0;
@@ -118,6 +122,8 @@ public:
 
     lastUpdate = now;
     lastRecorded = 0;
+    lastControl = 0;
+    commandedSetpoint = hw.estimatedSetpoint;
     virtualTemperature = 25.0f;
 
     current = simulated
@@ -144,8 +150,19 @@ public:
     return true;
   }
 
-  void stop(Storage &storage, RunState reason) {
+  void stop(Storage &storage, RunState reason, Hardware* hw = nullptr) {
     state = reason;
+
+    if (hw && !simulated) {
+      if (reason == RunState::FAULT &&
+          hw->temperature.valid &&
+          hw->temperature.calibrated > 100.0f) {
+        hw->setFan(0, 100);
+      } else {
+        hw->setFan(0, 0);
+      }
+    }
+
     storage.endLog(runStateName(reason));
   }
 
@@ -195,7 +212,7 @@ public:
         now - hw.temperature.timestamp > 2000
       )
     ) {
-      stop(storage, RunState::FAULT);
+      stop(storage, RunState::FAULT, &hw);
       return;
     }
 
@@ -295,16 +312,120 @@ public:
       writeSample(hw, storage);
     }
 
+    if (!simulated && hasTarget() && closedLoopEnabled) {
+      runClosedLoop(now, hw);
+    }
+
     if (finished) {
-      stop(storage, RunState::COMPLETE);
+      stop(storage, RunState::COMPLETE, &hw);
     }
   }
 
 private:
   uint32_t lastUpdate = 0;
   uint32_t lastRecorded = 0;
+  uint32_t lastControl = 0;
 
   float virtualTemperature = 25;
+
+  // Closed-loop controller for a button-driven hotplate with
+  // thermal inertia plus proportional PWM fan cooling.
+  void runClosedLoop(uint32_t now, Hardware &hw) {
+    if (!isfinite(target) || !isfinite(current)) {
+      return;
+    }
+
+    float tNow = profileTime();
+    float tAhead =
+      mode == Mode::REFLOW
+        ? tNow + CTRL_LOOKAHEAD_S * 100.0f / max(1, (int)timeScale)
+        : tNow;
+
+    float futureTarget = active.targetAt(tAhead);
+    if (!isfinite(futureTarget)) {
+      futureTarget = target;
+    }
+
+    float error = futureTarget - current;
+
+    // --------------------------------------------------------
+    // Proportional PWM fan cooling
+    // --------------------------------------------------------
+    uint8_t profileFan = active.fan1At((uint32_t)tNow);
+    uint8_t coolingFan = 0;
+
+    float overshoot = current - target;
+    bool coolingStage = futureTarget + 0.5f < target;
+
+    if (overshoot > FAN_ON_ERROR_C) {
+      float span = max(1.0f, FAN_FULL_ERROR_C - FAN_ON_ERROR_C);
+      float ratio = constrain((overshoot - FAN_ON_ERROR_C) / span, 0.0f, 1.0f);
+      coolingFan = (uint8_t)constrain(
+        (int)roundf(FAN_MIN_PCT + ratio * (100 - FAN_MIN_PCT)),
+        0,
+        100
+      );
+    } else if (coolingStage && overshoot > 0.5f) {
+      coolingFan = FAN_MIN_PCT;
+    }
+
+    uint8_t desiredFan = max(profileFan, coolingFan);
+    if (desiredFan != hw.fanPercent[0]) {
+      hw.setFan(0, desiredFan);
+    }
+
+    // --------------------------------------------------------
+    // Feedforward + PD stock hotplate setpoint control
+    // --------------------------------------------------------
+    if (!hw.stockKnown || hw.stockBusy) {
+      return;
+    }
+
+    if (lastControl != 0 && now - lastControl < CTRL_INTERVAL_MS) {
+      return;
+    }
+
+    // Bias setpoint relative to the lookahead target using error
+    // and rate damping so we anticipate ramps and reduce overshoot.
+    float safeRate = isfinite(rate) ? rate : 0.0f;
+    float desiredSetpoint =
+      futureTarget + CTRL_KP * error - CTRL_KD * safeRate;
+
+    // During an active cooldown ramp with plate above target,
+    // drop the heater setpoint aggressively toward minimum.
+    if (coolingStage && current > target + 2.0f) {
+      desiredSetpoint = min(desiredSetpoint, (float)STOCK_MIN);
+    }
+
+    int16_t clamped = (int16_t)constrain(
+      (int)roundf(desiredSetpoint),
+      STOCK_MIN,
+      STOCK_MAX
+    );
+
+    // Round to 5 C increments to reduce button presses while
+    // keeping tracking accurate.
+    clamped = (int16_t)((clamped + 2) / 5) * 5;
+    clamped = constrain(clamped, (int16_t)STOCK_MIN, (int16_t)STOCK_MAX);
+
+    int delta = clamped - hw.estimatedSetpoint;
+
+    if (abs(delta) < CTRL_MIN_STEP_C) {
+      return;
+    }
+
+    // Limit burst size per update so button pulses stay short.
+    if (delta > CTRL_MAX_STEP_C) {
+      clamped = hw.estimatedSetpoint + CTRL_MAX_STEP_C;
+    } else if (delta < -CTRL_MAX_STEP_C) {
+      clamped = hw.estimatedSetpoint - CTRL_MAX_STEP_C;
+    }
+
+    if (hw.startStockMove(clamped)) {
+      commandedSetpoint = clamped;
+      lastControl = now;
+    }
+  }
 
   void resetMeasurements() {
     elapsedMs = 0;

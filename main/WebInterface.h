@@ -440,6 +440,7 @@ private:
       doc["freeBytes"] = storage->freeBytes();
       doc["theme"] = storage->themeIndex;
       doc["lang"] = storage->langIndex;
+      doc["closedLoop"] = runtime->closedLoopEnabled;
 
       doc["version"] = LYRION_VERSION;
 
