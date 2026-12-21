@@ -45,7 +45,10 @@ public:
 
     sequence = prefs.getUInt("logSeq", 0);
 
-    filesystemReady = LittleFS.begin(false);
+    // Mount the onboard flash filesystem, formatting it
+    // automatically the first time so profiles and session
+    // logs can be stored without a manual setup step.
+    filesystemReady = LittleFS.begin(true);
 
     if (filesystemReady) {
       LittleFS.mkdir("/logs");

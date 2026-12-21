@@ -308,6 +308,33 @@ void openProcess(
   ui.open(screen);
 }
 
+// Starts tracking, recording or simulation immediately
+// when OK is pressed, without a confirmation screen.
+void startProcess() {
+  runtime.requestConfirmation();
+
+  if (
+    runtime.start(
+      millis(),
+      hardware,
+      storage
+    )
+  ) {
+    ui.previewEditing = false;
+    return;
+  }
+
+  // start() leaves the state in CONFIRM when it was
+  // refused (stock controller busy); go back to preview.
+  runtime.cancelConfirmation();
+
+  ui.showMessage(
+    hardware.stockBusy
+      ? "DEVICE BUSY"
+      : "CHECK TEMPERATURE SENSOR"
+  );
+}
+
 void handleKey(Key key) {
   int direction =
     key == Key::UP ? -1 :
@@ -436,10 +463,14 @@ void handleKey(Key key) {
         );
       }
 
-      if (key == Key::OK) {
-        if (!ui.manualConfirm) {
-          ui.manualConfirm = true;
-        } else {
+      // OK sends the new setpoint immediately; there is no
+      // separate confirmation step.
+      if (
+        key == Key::OK &&
+        !ui.sendingStock &&
+        !hardware.stockBusy
+      ) {
+        {
           ui.manualConfirm = false;
 
           if (ui.manualTarget ==
@@ -811,9 +842,7 @@ void handleProcessKey(Key key) {
         );
       }
 
-      // Stay in editing: BACK from CONFIRM returns
-      // here, and OK goes straight back to CONFIRM.
-      runtime.requestConfirmation();
+      startProcess();
     }
 
     if (key == Key::BACK) {
@@ -938,7 +967,7 @@ void handleProcessKey(Key key) {
       return;
     }
 
-    runtime.requestConfirmation();
+    startProcess();
   }
 }
 

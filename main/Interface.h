@@ -1857,7 +1857,7 @@ private:
 
           drawFooter(
             "UP/DN TEMP",
-            "OK START",
+            rt.simulated ? "OK SIMULATE" : "OK START",
             "BACK PROFILES"
           );
 
@@ -1879,7 +1879,7 @@ private:
             rt.hasTarget()
               ? "UP/DN ADJ"
               : "UP/DN TIME",
-            "OK REVIEW",
+            rt.simulated ? "OK SIMULATE" : "OK START",
             "BACK"
           );
         }
@@ -2222,7 +2222,7 @@ private:
         : "UP/DN 5C",
       stockSending
         ? ""
-        : (manualConfirm ? "OK SEND" : "OK SELECT"),
+        : "OK SEND",
       (hw.stockBusy || sendingStock)
         ? "BACK CANCEL"
         : "BACK"
@@ -2726,11 +2726,19 @@ private:
         2
       );
 
-      drawValueRow(
+      centered(
         "Password",
+        160,
+        113,
+        MUTED
+      );
+
+      centered(
         accessPassword,
-        128,
-        WHITE
+        160,
+        124,
+        WHITE,
+        3
       );
 
       centered(
@@ -2790,15 +2798,18 @@ private:
       drawValueRow(
         "Web username",
         "admin",
-        123,
+        116,
         WHITE
       );
 
-      drawValueRow(
-        "Web password",
+      text("Web password", 13, 144, MUTED);
+
+      rightText(
         accessPassword,
-        145,
-        GREEN
+        306,
+        137,
+        GREEN,
+        3
       );
 
       centered(

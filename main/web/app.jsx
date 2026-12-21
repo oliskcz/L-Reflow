@@ -29,6 +29,7 @@ const navigation = [
 async function request(path, options = {}) {
   const response = await fetch(path, {
     cache: "no-store",
+    credentials: "same-origin",
     ...options
   });
 
@@ -1193,9 +1194,70 @@ function Diagnostics({ status }) {
 }
 
 function Firmware({ status }) {
+  const [file, setFile] = useState(null);
+  const [progress, setProgress] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState(false);
+
+  function upload() {
+    if (!file) return;
+
+    if (
+      !window.confirm(
+        "Install this firmware? The device will restart."
+      )
+    ) {
+      return;
+    }
+
+    const form = new FormData();
+
+    form.append("firmware", file, file.name);
+
+    const xhr = new XMLHttpRequest();
+
+    xhr.open("POST", "/api/update");
+
+    xhr.upload.onprogress = e => {
+      if (e.lengthComputable) {
+        setProgress(Math.round(e.loaded / e.total * 100));
+      }
+    };
+
+    xhr.onload = () => {
+      setBusy(false);
+
+      if (xhr.status === 200) {
+        setProgress(100);
+        setError(false);
+        setMessage(
+          "Firmware installed. The device is restarting; " +
+          "reload this page in about 20 seconds."
+        );
+      } else {
+        setError(true);
+        setMessage(xhr.responseText || "Update failed.");
+      }
+    };
+
+    xhr.onerror = () => {
+      setBusy(false);
+      setError(true);
+      setMessage("Connection lost during upload.");
+    };
+
+    setBusy(true);
+    setProgress(0);
+    setError(false);
+    setMessage("Uploading...");
+
+    xhr.send(form);
+  }
+
   return (
     <section className="panel">
-      <h2>USB firmware update</h2>
+      <h2>Firmware update</h2>
 
       <p>
         Installed firmware:
@@ -1206,24 +1268,51 @@ function Firmware({ status }) {
       </p>
 
       <p>
-        Firmware updates use a USB connection and a
-        compatible desktop browser.
+        In the Arduino IDE choose Sketch → Export Compiled
+        Binary, then select the file named
+        {" "}
+        <span className="code">main.ino.bin</span>
+        {" "}
+        (not the one with “bootloader” or “merged” in the name).
       </p>
 
-      <ol>
-        <li>Ensure heating is stopped independently.</li>
-        <li>Connect Lyrion to your computer using USB.</li>
-        <li>Open Settings → Update firmware.</li>
-        <li>Use a compatible ESP32-S3 USB flashing tool.</li>
-      </ol>
+      {message && (
+        <div className={`message ${error ? "error" : ""}`}>
+          {message}
+        </div>
+      )}
+
+      <div className="actions">
+        <input
+          type="file"
+          accept=".bin"
+          disabled={busy}
+          onChange={e => setFile(e.target.files[0] || null)}
+        />
+
+        <button
+          className="primary"
+          disabled={!file || busy}
+          onClick={upload}
+        >
+          {busy ? `Uploading ${progress}%` : "Install firmware"}
+        </button>
+      </div>
+
+      {busy && (
+        <div className="progress">
+          <div style={{ width: `${progress}%` }} />
+        </div>
+      )}
 
       <p className="notice">
-        This is not an over-the-air firmware update.
+        Stop any running session first. Do not power off the
+        device during the update. Only use this on a network
+        you trust.
       </p>
     </section>
   );
 }
-
 function App() {
   const [page,setPage] = useState("dashboard");
 

@@ -13,6 +13,7 @@
 #include <ESPmDNS.h>
 #include <ArduinoJson.h>
 #include <esp_system.h>
+#include <Update.h>
 
 class WebInterface {
 public:
@@ -30,6 +31,11 @@ public:
 
   String password;
   String address;
+
+  // Over-the-air update state.
+  bool updateActive = false;
+  String updateError;
+  uint32_t rebootAt = 0;
 
   void begin(
     Hardware &hw,
@@ -213,6 +219,10 @@ public:
       address = WiFi.localIP().toString();
 
       server.handleClient();
+
+      if (rebootAt && millis() > rebootAt) {
+        ESP.restart();
+      }
     } else {
       address = "";
 
@@ -230,8 +240,12 @@ private:
         password.c_str()
       )
     ) {
+      // Basic auth is stateless. Digest auth keeps a single
+      // server nonce, so the page's parallel requests (status
+      // polling, profiles, logs) invalidated each other and
+      // made the browser ask for the password again and again.
       server.requestAuthentication(
-        DIGEST_AUTH,
+        BASIC_AUTH,
         "Lyrion"
       );
 
@@ -649,6 +663,122 @@ private:
       server.streamFile(file, "text/csv");
       file.close();
     });
+
+    // Over-the-air firmware update. Upload the compiled
+    // .bin (Sketch > Export Compiled Binary) as the raw
+    // request body of a multipart form.
+    server.on(
+      "/api/update",
+      HTTP_POST,
+      [this]() {
+        if (!authorize()) return;
+
+        bool ok =
+          updateError.length() == 0 &&
+          !Update.hasError();
+
+        if (!ok) {
+          String message =
+            updateError.length()
+              ? updateError
+              : String(Update.errorString());
+
+          updateError = "";
+
+          error(400, message.c_str());
+          return;
+        }
+
+        server.send(
+          200,
+          "application/json",
+          "{\"ok\":true}"
+        );
+
+        rebootAt = millis() + 1500;
+      },
+      [this]() {
+        HTTPUpload &upload = server.upload();
+
+        if (upload.status == UPLOAD_FILE_START) {
+          updateError = "";
+          updateActive = false;
+
+          if (!server.authenticate(
+                "admin",
+                password.c_str()
+              )) {
+            updateError = "Not authorized.";
+            return;
+          }
+
+          if (
+            runtime->running() ||
+            hardware->stockBusy
+          ) {
+            updateError =
+              "Device is busy. Stop the session first.";
+            return;
+          }
+
+          if (storage->logging) {
+            storage->endLog("UPDATE");
+          }
+
+          if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) {
+            updateError =
+              String("Update could not start: ") +
+              Update.errorString() +
+              ". The partition table needs two app slots.";
+            return;
+          }
+
+          updateActive = true;
+
+        } else if (upload.status == UPLOAD_FILE_WRITE) {
+          if (!updateActive) return;
+
+          // ESP32 images always start with 0xE9.
+          if (upload.totalSize == upload.currentSize &&
+              upload.buf[0] != 0xE9) {
+            updateError = "Not an ESP32 firmware image.";
+            Update.abort();
+            updateActive = false;
+            return;
+          }
+
+          if (
+            Update.write(
+              upload.buf,
+              upload.currentSize
+            ) != upload.currentSize
+          ) {
+            updateError =
+              String("Write failed: ") +
+              Update.errorString();
+            Update.abort();
+            updateActive = false;
+          }
+
+        } else if (upload.status == UPLOAD_FILE_END) {
+          if (!updateActive) return;
+
+          if (!Update.end(true)) {
+            updateError =
+              String("Update failed: ") +
+              Update.errorString();
+          }
+
+          updateActive = false;
+
+        } else if (upload.status == UPLOAD_FILE_ABORTED) {
+          if (updateActive) Update.abort();
+
+          updateActive = false;
+          updateError = "Upload aborted.";
+        }
+      }
+    );
 
     server.onNotFound([this]() {
       server.send(404, "text/plain", "Not found");

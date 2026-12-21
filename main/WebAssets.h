@@ -13,76 +13,62 @@ content="width=device-width, initial-scale=1">
 <title>Lyrion</title>
 
 <style>
+:root{
+ --bg:#0b0e0d;--panel:#121715;--surface:#1a211e;--border:#26302b;
+ --green:#55e69b;--white:#eef3f0;--muted:#94a59c;--warn:#ffaf52
+}
 *{box-sizing:border-box}
 body{
- margin:0;
- background:#0a0d0c;
- color:#edf3ef;
- font:15px system-ui,sans-serif
+ margin:0;background:var(--bg);color:var(--white);
+ font:14px/1.5 Inter,-apple-system,"Segoe UI",system-ui,sans-serif;
+ font-weight:400
 }
-main{
- max-width:1050px;
- margin:auto;
- padding:24px
-}
+main{max-width:1080px;margin:auto;padding:24px 16px 48px}
 header{
- display:flex;
- justify-content:space-between;
- align-items:center;
- border-bottom:1px solid #29332e;
- padding-bottom:20px
+ display:flex;justify-content:space-between;align-items:center;
+ padding-bottom:18px;margin-bottom:18px;border-bottom:1px solid var(--border)
 }
-h1{
- color:#55e69b;
- letter-spacing:4px;
- font-size:20px
-}
-h2{font-size:17px}
-small,label{color:#93a49b}
+h1{color:var(--green);letter-spacing:5px;font-size:18px;font-weight:500;margin:0}
+h2{font-size:15px;font-weight:500;margin:0 0 14px}
+small,label{color:var(--muted);font-size:11px;letter-spacing:1px;font-weight:400}
 section{
- background:#111614;
- border:1px solid #29332e;
- padding:18px;
- margin-top:18px;
- border-radius:6px
+ background:var(--panel);border:1px solid var(--border);
+ padding:18px;margin-top:14px;border-radius:12px
 }
-.grid{
- display:grid;
- grid-template-columns:repeat(auto-fit,minmax(140px,1fr));
- gap:12px
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+.grid section{margin:0}
+strong{display:block;font-size:26px;font-weight:400;color:var(--green);margin-top:8px}
+#connection{
+ font-size:12px;color:var(--muted);padding:6px 12px;
+ border:1px solid var(--border);border-radius:999px;background:var(--panel)
 }
-strong{
- display:block;
- font-size:26px;
- color:#55e69b;
- margin-top:8px
-}
+#connection.on{color:var(--green)}
+#connection.off{color:#ff6b6b}
 input,button,select,textarea{
- background:#18201c;
- color:#edf3ef;
- border:1px solid #34453c;
- padding:10px;
- border-radius:4px;
- max-width:100%
+ background:var(--surface);color:var(--white);
+ border:1px solid var(--border);padding:10px 14px;
+ border-radius:8px;max-width:100%;font:inherit
 }
-button{
- cursor:pointer;
- background:#55e69b;
- color:#08130d;
- font-weight:600
-}
+select{min-width:200px}
+button{cursor:pointer;background:var(--green);color:#07160e;border-color:transparent;font-weight:500}
+button.alt{background:var(--surface);color:var(--white);border-color:var(--border)}
 textarea{
- width:100%;
- min-height:200px;
- resize:vertical
+ width:100%;min-height:220px;resize:vertical;margin-top:10px;
+ font:12px/1.5 ui-monospace,Consolas,monospace
 }
-canvas{
- width:100%;
- background:#0a0d0c;
- margin-top:15px
+canvas{width:100%;height:auto;background:#0c110e;border:1px solid var(--border);border-radius:8px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+p{margin:10px 0 0}
+a{color:var(--green);text-decoration:none}
+#logs a{display:block;padding:8px 0;border-bottom:1px solid var(--border)}
+#message{color:var(--warn)}
+@media(max-width:600px){
+ main{padding:16px 12px 40px}
+ .grid{grid-template-columns:1fr 1fr;gap:10px}
+ strong{font-size:21px}
+ section{padding:14px}
+ .row button,.row select{flex:1 1 auto}
 }
-a{color:#55e69b}
-#message{color:#ffaf52}
 </style>
 </head>
 
@@ -126,9 +112,10 @@ a{color:#55e69b}
 <section>
 <h2>Profiles</h2>
 
+<div class="row">
 <select id="profiles" onchange="openProfile()"></select>
-
-<button onclick="duplicate()">New copy</button>
+<button class="alt" onclick="duplicate()">New copy</button>
+</div>
 
 <p>
 <small>
@@ -138,10 +125,10 @@ Editable JSON. Factory profiles are read-only.
 
 <textarea id="editor"></textarea>
 
-<p>
+<div class="row" style="margin-top:12px">
 <button onclick="saveProfile()">Save profile</button>
-<button onclick="removeProfile()">Delete</button>
-</p>
+<button class="alt" onclick="removeProfile()">Delete</button>
+</div>
 
 <div id="message"></div>
 </section>
@@ -167,7 +154,7 @@ let history=[];
 let editId=-1;
 
 async function api(path,options={}){
- const response=await fetch(path,options);
+ const response=await fetch(path,{cache:'no-store',credentials:'same-origin',...options});
 
  if(!response.ok){
   throw new Error(await response.text());
@@ -180,7 +167,7 @@ async function status(){
  try{
   const d=await api('/api/status');
 
-  $('connection').textContent='Connected';
+  $('connection').textContent='Connected';$('connection').className='on';
 
   $('temp').textContent=
    d.temperature===null?'Sensor fault':
@@ -197,7 +184,7 @@ async function status(){
   }
 
  }catch(e){
-  $('connection').textContent='Disconnected';
+  $('connection').textContent='Disconnected';$('connection').className='off';
  }
 }
 
@@ -330,9 +317,7 @@ async function loadLogs(){
  }
 }
 
-status();
-
-setInterval(status,1000);
+(async function loop(){await status();setTimeout(loop,1000);})();
 
 loadProfiles().catch(console.error);
 loadLogs().catch(console.error);
