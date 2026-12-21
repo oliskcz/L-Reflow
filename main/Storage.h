@@ -19,6 +19,10 @@ public:
   uint8_t savedProfile = 0;
 
   bool wifiEnabled = false;
+  uint8_t themeIndex = 0;
+  bool showHints = true;
+  uint8_t brightness = 100;
+  uint8_t langIndex = 0;
 
   uint32_t sequence = 0;
 
@@ -42,6 +46,10 @@ public:
     savedProfile = prefs.getUChar("profile", 0);
 
     wifiEnabled = prefs.getBool("wifi", false);
+    themeIndex = prefs.getUChar("theme", 0) % 5;
+    showHints = prefs.getBool("hints", true);
+    brightness = constrain((int)prefs.getUChar("bright", 100), 25, 100);
+    langIndex = prefs.getUChar("lang", 0) % 5;
 
     sequence = prefs.getUInt("logSeq", 0);
 
@@ -91,6 +99,26 @@ public:
   void setWifiEnabled(bool enabled) {
     wifiEnabled = enabled;
     prefs.putBool("wifi", enabled);
+  }
+
+  void saveTheme(uint8_t index) {
+    themeIndex = index % 5;
+    prefs.putUChar("theme", themeIndex);
+  }
+
+  void setShowHints(bool enabled) {
+    showHints = enabled;
+    prefs.putBool("hints", enabled);
+  }
+
+  void setBrightness(uint8_t pct) {
+    brightness = constrain((int)pct, 25, 100);
+    prefs.putUChar("bright", brightness);
+  }
+
+  void setLang(uint8_t index) {
+    langIndex = index % 5;
+    prefs.putUChar("lang", langIndex);
   }
 
   bool saveProfiles(const ProfileManager &profiles) {

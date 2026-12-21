@@ -2,6 +2,7 @@
 
 #include "Config.h"
 #include "Hardware.h"
+#include "I18n.h"
 #include "Profiles.h"
 #include "Storage.h"
 #include "Runtime.h"
@@ -11,10 +12,10 @@
 #include <WiFi.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_ST7789.h>
+#include <U8g2_for_Adafruit_GFX.h>
 
 #include <Fonts/FreeSans9pt7b.h>
-#include <Fonts/FreeSansBold9pt7b.h>
-#include <Fonts/FreeSansBold12pt7b.h>
+#include <Fonts/FreeSans12pt7b.h>
 
 #include <esp_heap_caps.h>
 #include <new>
@@ -62,8 +63,64 @@ public:
 
   bool portalActive = false;
 
+  uint8_t themeIndex = 0;
+  bool showHints = true;
+  uint8_t brightness = 100;
+  uint8_t langIndex = 0;
 
   String setupPassword;
+
+  void setLang(uint8_t index) {
+    langIndex = index % LANG_COUNT;
+    applyU8g2Font();
+    dirty = true;
+  }
+
+  void setBrightness(uint8_t pct) {
+    brightness = constrain((int)pct, 25, 100);
+    uint8_t duty = (uint8_t)((uint32_t)brightness * 255 / 100);
+    analogWrite(TFT_BL, duty);
+    dirty = true;
+  }
+
+  static const char* themeName(uint8_t index) {
+    switch (index % 5) {
+      case 1: return "Blue";
+      case 2: return "Red";
+      case 3: return "Yellow";
+      case 4: return "Orange";
+      default: return "Green";
+    }
+  }
+
+  void setTheme(uint8_t index) {
+    themeIndex = index % 5;
+
+    switch (themeIndex) {
+      case 1:
+        GREEN = rgb565(100, 181, 246);
+        SELECTED = rgb565(18, 36, 54);
+        break;
+      case 2:
+        GREEN = rgb565(255, 107, 107);
+        SELECTED = rgb565(52, 22, 22);
+        break;
+      case 3:
+        GREEN = rgb565(247, 212, 74);
+        SELECTED = rgb565(50, 44, 16);
+        break;
+      case 4:
+        GREEN = rgb565(255, 152, 72);
+        SELECTED = rgb565(54, 32, 16);
+        break;
+      default:
+        GREEN = Theme::GREEN;
+        SELECTED = Theme::SELECTED;
+        break;
+    }
+
+    dirty = true;
+  }
 
   // ----------------------------------------------------------
   // Display initialization
@@ -108,6 +165,11 @@ public:
     }
 
     canvas->setTextWrap(false);
+
+    u8g2.begin(*canvas);
+    u8g2.setFontMode(1);
+    u8g2.setFontDirection(0);
+    applyU8g2Font();
 
     previousFrame = (uint16_t*)heap_caps_malloc(
       WIDTH * HEIGHT * sizeof(uint16_t),
@@ -210,6 +272,14 @@ public:
         drawHome(hw);
         break;
 
+      case Screen::TOOLS:
+        drawTools(hw);
+        break;
+
+      case Screen::SYSTEM:
+        drawSystem();
+        break;
+
       case Screen::REFLOW:
       case Screen::BAKE:
       case Screen::DEVICE_TEST:
@@ -288,7 +358,7 @@ private:
   static constexpr int WIDTH = 320;
   static constexpr int HEIGHT = 240;
 
-  static constexpr int MENU_COUNT = 12;
+  static constexpr int MENU_COUNT = 6;
   static constexpr int VISIBLE_ROWS = 6;
 
   Adafruit_ST7789 display =
@@ -296,7 +366,61 @@ private:
 
   GFXcanvas16 *canvas = nullptr;
 
+  U8G2_FOR_ADAFRUIT_GFX u8g2;
+
   uint16_t *previousFrame = nullptr;
+
+  void applyU8g2Font() {
+    switch (langIndex % LANG_COUNT) {
+      case 2:
+        u8g2.setFont(u8g2_font_unifont_t_cyrillic);
+        break;
+      case 3:
+        u8g2.setFont(u8g2_font_wqy12_t_gb2312a);
+        break;
+      default:
+        u8g2.setFont(u8g2_font_unifont_t_extended);
+        break;
+    }
+  }
+
+  void utf8Text(
+    const String &value,
+    int x,
+    int baseline,
+    uint16_t color = 0
+  ) {
+    if (color == 0) color = WHITE;
+    u8g2.setFontMode(1);
+    u8g2.setForegroundColor(color);
+    u8g2.drawUTF8(x, baseline, value.c_str());
+  }
+
+  void utf8Right(
+    const String &value,
+    int rightX,
+    int baseline,
+    uint16_t color = 0
+  ) {
+    if (color == 0) color = WHITE;
+    u8g2.setFontMode(1);
+    u8g2.setForegroundColor(color);
+    int w = u8g2.getUTF8Width(value.c_str());
+    u8g2.drawUTF8(rightX - w, baseline, value.c_str());
+  }
+
+  void utf8Centered(
+    const String &value,
+    int centerX,
+    int baseline,
+    uint16_t color = 0
+  ) {
+    if (color == 0) color = WHITE;
+    u8g2.setFontMode(1);
+    u8g2.setForegroundColor(color);
+    int w = u8g2.getUTF8Width(value.c_str());
+    u8g2.drawUTF8(centerX - w / 2, baseline, value.c_str());
+  }
 
   String message;
 
@@ -309,9 +433,9 @@ private:
   static constexpr uint16_t BG       = Theme::BG;
   static constexpr uint16_t PANEL    = Theme::PANEL;
   static constexpr uint16_t HEADER   = Theme::HEADER;
-  static constexpr uint16_t SELECTED = Theme::SELECTED;
 
-  static constexpr uint16_t GREEN    = Theme::GREEN;
+  uint16_t SELECTED = Theme::SELECTED;
+  uint16_t GREEN    = Theme::GREEN;
   static constexpr uint16_t WHITE    = Theme::WHITE;
   static constexpr uint16_t MUTED    = Theme::MUTED;
   static constexpr uint16_t DIM      = Theme::DIM;
@@ -537,18 +661,38 @@ private:
 
   String shorten(
     const String &value,
-    unsigned int length
+    unsigned int maxChars
   ) {
+    unsigned int chars = 0;
+    unsigned int len = value.length();
 
-    if (value.length() <= length) {
+    for (unsigned int i = 0; i < len; i++) {
+      if (((uint8_t)value[i] & 0xC0) != 0x80) {
+        chars++;
+      }
+    }
+
+    if (chars <= maxChars) {
       return value;
     }
 
-    if (length < 4) {
-      return utf8Prefix(value, length);
+    if (maxChars < 4) {
+      return utf8Prefix(value, maxChars);
     }
 
-    return utf8Prefix(value, length - 3) + "...";
+    unsigned int keep = maxChars - 3;
+    unsigned int seen = 0;
+    unsigned int end = 0;
+
+    while (end < len) {
+      if (((uint8_t)value[end] & 0xC0) != 0x80) {
+        if (seen >= keep) break;
+        seen++;
+      }
+      end++;
+    }
+
+    return value.substring(0, end) + "...";
   }
 
   String tempString(float value) {
@@ -617,34 +761,41 @@ private:
   void drawHeader(
     const String &title,
     const String &status = "",
-    uint16_t statusColor = GREEN
+    uint16_t statusColor = 0
   ) {
+    if (statusColor == 0) {
+      statusColor = GREEN;
+    }
 
-    canvas->fillRect(0, 0, WIDTH, 25, HEADER);
+    canvas->fillRect(0, 0, WIDTH, 24, HEADER);
 
-    canvas->fillRect(0, 0, 3, 25, GREEN);
+    canvas->fillRect(0, 0, 3, 24, GREEN);
 
-    fontText(
-      shorten(title, 19),
-      10,
-      18,
-      WHITE,
-      &FreeSansBold9pt7b
+    utf8Text(title, 10, 17, WHITE);
+
+    bool wifiUp = WiFi.status() == WL_CONNECTED;
+
+    canvas->fillCircle(
+      310,
+      12,
+      3,
+      wifiUp ? GREEN : DIM
     );
 
     if (status.length()) {
 
-      rightText(
-        shorten(status, 17),
-        311,
-        9,
-        statusColor
-      );
+      String badge = status;
+
+      if ((statusColor == RED || statusColor == AMBER) && !badge.startsWith("!")) {
+        badge = "! " + badge;
+      }
+
+      utf8Right(badge, 301, 16, statusColor);
     }
 
     canvas->drawFastHLine(
       0,
-      24,
+      23,
       WIDTH,
       BORDER
     );
@@ -655,6 +806,10 @@ private:
     const String &middle,
     const String &right
   ) {
+    // Always show footer on destructive confirmations so OK/Cancel stay visible.
+    if (!showHints && !resetConfirm && !formattingConfirm) {
+      return;
+    }
 
     canvas->fillRect(
       0,
@@ -671,21 +826,15 @@ private:
       BORDER
     );
 
-    text(left, 7, 226, MUTED);
+    utf8Text(left, 8, 233, WHITE);
 
-    centered(
-      middle,
-      160,
-      226,
-      GREEN
-    );
+    if (middle.length()) {
+      int mw = u8g2.getUTF8Width(middle.c_str()) + 14;
+      canvas->fillRoundRect(160 - mw / 2, 221, mw, 17, 3, SELECTED);
+      utf8Centered(middle, 160, 233, GREEN);
+    }
 
-    rightText(
-      right,
-      313,
-      226,
-      MUTED
-    );
+    utf8Right(right, 312, 233, MUTED);
   }
 
   bool isProcessScreen() const {
@@ -708,22 +857,25 @@ private:
 
   void drawMessage() {
 
-    int y = isProcessScreen() ? 148 : 190;
+    // On process screens keep the toast tucked right under the header
+    // so it never blocks the live temperature graph.
+    int y = isProcessScreen() ? 27 : 192;
+    int h = isProcessScreen() ? 19 : 22;
 
     canvas->fillRoundRect(
-      5,
+      6,
       y,
-      310,
-      25,
+      308,
+      h,
       4,
       SELECTED
     );
 
     canvas->drawRoundRect(
-      5,
+      6,
       y,
-      310,
-      25,
+      308,
+      h,
       4,
       GREEN
     );
@@ -731,7 +883,7 @@ private:
     centered(
       shorten(message, 48),
       160,
-      y + 9,
+      y + (h - 8) / 2,
       WHITE
     );
   }
@@ -789,21 +941,16 @@ private:
       );
     }
 
-    fontText(
+    utf8Text(
       label,
       15,
-      y + 16,
+      y + 15,
       selected ? WHITE : MUTED
     );
 
     if (value.length()) {
 
-      rightText(
-        value,
-        304,
-        y + 7,
-        selected ? GREEN : MUTED
-      );
+      utf8Right(value, 304, y + 15, selected ? GREEN : MUTED);
 
     } else {
 
@@ -862,17 +1009,17 @@ private:
     );
 
     fontCentered(
-      "LYRION",
+      "LYRION REFLOW",
       160,
       136,
       WHITE,
-      &FreeSansBold12pt7b
+      &FreeSans12pt7b
     );
 
     centered(
-      "REFLOW CONTROL SYSTEM",
+      "REFLOW CONTROL",
       160,
-      151,
+      153,
       GREEN
     );
 
@@ -903,52 +1050,45 @@ private:
 
   void drawHome(Hardware &hw) {
 
-    static const char *const labels[] = {
-
-      "Reflow",
-      "Bake",
-      "Device Test",
-      "Manual",
-      "Preheater",
-      "Live Graph",
-      "Simulation",
-      "Calibration",
-      "History",
-      "Fan Control",
-      "Setup WiFi",
-      "Settings"
+    const char *const labels[] = {
+      tr(langIndex, TextId::REFLOW),
+      tr(langIndex, TextId::BAKE),
+      tr(langIndex, TextId::MANUAL),
+      tr(langIndex, TextId::LIVE_GRAPH),
+      tr(langIndex, TextId::TOOLS),
+      tr(langIndex, TextId::SYSTEM)
     };
 
     bool connected =
       WiFi.status() == WL_CONNECTED;
 
     drawHeader(
-      "Reflow control",
-      connected
-        ? "WIFI ONLINE"
-        : WiFi.getMode() == WIFI_OFF
-          ? "WIFI OFF"
-          : "OFFLINE",
-      connected ? GREEN : MUTED
+      tr(langIndex, TextId::TITLE_HOME),
+      connected ? tr(langIndex, TextId::ONLINE) : "",
+      GREEN
     );
 
     // Temperature strip
 
     canvas->fillRect(
       0,
-      25,
+      24,
       WIDTH,
       49,
       PANEL
     );
 
-    text(
-      hw.temperature.valid
-        ? "PLATE TEMP"
-        : "SENSOR FAULT",
+    bool isHot = hw.temperature.valid && hw.temperature.calibrated >= 50.0f;
+
+    utf8Text(
+      !hw.temperature.valid
+        ? tr(langIndex, TextId::SENSOR_FAULT)
+        : isHot
+          ? String(tr(langIndex, TextId::PLATE_TEMP)) + " ! HOT"
+          : tr(langIndex, TextId::PLATE_TEMP),
       10,
-      31,
-      hw.temperature.valid ? MUTED : RED
+      39,
+      !hw.temperature.valid ? RED : (isHot ? AMBER : MUTED)
     );
 
     String temperature = hw.temperature.valid
@@ -958,116 +1098,174 @@ private:
     fontText(
       temperature,
       9,
-      65,
+      64,
       hw.temperature.valid ? GREEN : RED,
-      &FreeSansBold12pt7b
+      &FreeSans12pt7b
     );
 
-    text("C", 98, 53, MUTED);
+    text("C", 98, 52, MUTED);
 
     canvas->drawFastVLine(
       116,
-      32,
+      31,
       33,
       BORDER
     );
 
-    text("RATE C/s", 129, 31, MUTED);
+    utf8Text(tr(langIndex, TextId::RATE), 129, 39, MUTED);
 
     text(
       hw.temperature.valid
         ? rateString(hw.temperature.rate)
         : "--",
       129,
-      51,
+      50,
       WHITE,
       2
     );
 
     canvas->drawFastVLine(
       229,
-      32,
+      31,
       33,
       BORDER
     );
 
-    text("FAN", 243, 31, MUTED);
+    utf8Text(tr(langIndex, TextId::FAN), 243, 39, MUTED);
 
-    text(
-      hw.fanPercent[0] > 0 ? "ON" : "OFF",
+    utf8Text(
+      hw.fanPercent[0] > 0
+        ? String("* ") + tr(langIndex, TextId::ON)
+        : tr(langIndex, TextId::OFF),
       243,
-      51,
-      hw.fanPercent[0] > 0 ? GREEN : MUTED,
-      2
+      62,
+      hw.fanPercent[0] > 0 ? GREEN : MUTED
     );
 
-    // Main menu
+    // Compact 6-item main menu (zero scrolling)
 
     cursor = constrain(cursor, 0, MENU_COUNT - 1);
 
-    scroll = constrain(
-      scroll,
-      0,
-      MENU_COUNT - VISIBLE_ROWS
-    );
-
-    for (int row = 0; row < VISIBLE_ROWS; row++) {
-
-      int index = scroll + row;
-
-      if (index >= MENU_COUNT) break;
+    for (int row = 0; row < MENU_COUNT; row++) {
 
       String value;
 
-      if (index == 9) {
-
-        value = hw.fanPercent[0] > 0
-          ? "ON"
-          : "OFF";
+      if (row == 2 && !hw.stockKnown) {
+        value = "! SYNC";
       }
 
-      if (index == 10 && connected) {
-
+      if (row == 5 && connected) {
         value = WiFi.localIP().toString();
       }
 
       drawRow(
-        labels[index],
+        labels[row],
         77 + row * 23,
-        cursor == index,
+        cursor == row,
         value
       );
     }
 
-    // Scroll position
-
-    canvas->fillRect(
-      317,
-      78,
-      2,
-      136,
-      BORDER
+    drawFooter(
+      tr(langIndex, TextId::HINT_NAV),
+      tr(langIndex, TextId::HINT_SELECT),
+      String(cursor + 1) + "/" + String(MENU_COUNT)
     );
+  }
 
-    int thumbHeight =
-      136 * VISIBLE_ROWS / MENU_COUNT;
+  void drawTools(Hardware &hw) {
 
-    int thumbY =
-      78 + (136 - thumbHeight) *
-      scroll / (MENU_COUNT - VISIBLE_ROWS);
+    const char *const labels[] = {
+      tr(langIndex, TextId::PREHEATER),
+      tr(langIndex, TextId::DEVICE_TEST),
+      tr(langIndex, TextId::SIMULATION),
+      tr(langIndex, TextId::FAN_CONTROL),
+      tr(langIndex, TextId::CALIBRATION),
+      tr(langIndex, TextId::HISTORY)
+    };
 
-    canvas->fillRect(
-      317,
-      thumbY,
-      2,
-      thumbHeight,
+    drawHeader(tr(langIndex, TextId::TOOLS), "", GREEN);
+
+    int sel = constrain(subCursor, 0, 5);
+
+    for (int i = 0; i < 6; i++) {
+
+      String value;
+
+      if (i == 2) {
+        value = "SIM";
+      } else if (i == 3) {
+        value = hw.fanPercent[0] > 0
+          ? String("* ") + tr(langIndex, TextId::ON)
+          : String(tr(langIndex, TextId::OFF));
+      }
+
+      drawRow(
+        labels[i],
+        34 + i * 28,
+        sel == i,
+        value
+      );
+    }
+
+    drawFooter(
+      tr(langIndex, TextId::HINT_NAV),
+      tr(langIndex, TextId::HINT_SELECT),
+      tr(langIndex, TextId::HINT_BACK)
+    );
+  }
+
+  void drawSystem() {
+
+    const char *const labels[] = {
+      tr(langIndex, TextId::SETUP_WIFI),
+      tr(langIndex, TextId::SETTINGS)
+    };
+
+    bool connected = WiFi.status() == WL_CONNECTED;
+
+    drawHeader(
+      tr(langIndex, TextId::SYSTEM),
+      connected ? "WIFI" : "",
       GREEN
     );
 
+    int sel = constrain(subCursor, 0, 1);
+
+    for (int i = 0; i < 2; i++) {
+
+      String value;
+
+      if (i == 0) {
+        value = connected ? WiFi.localIP().toString() : tr(langIndex, TextId::OFF);
+      }
+
+      drawRow(
+        labels[i],
+        42 + i * 32,
+        sel == i,
+        value
+      );
+    }
+
+    centered(
+      "LYRION REFLOW",
+      160,
+      178,
+      GREEN
+    );
+
+    centered(
+      String("Firmware ") + LYRION_VERSION,
+      160,
+      196,
+      MUTED
+    );
+
     drawFooter(
-      "UP/DN NAV",
-      "OK SELECT",
-      String(cursor + 1) + "/" + String(MENU_COUNT)
+      tr(langIndex, TextId::HINT_NAV),
+      tr(langIndex, TextId::HINT_SELECT),
+      tr(langIndex, TextId::HINT_BACK)
     );
   }
 
@@ -1572,27 +1770,27 @@ private:
     switch (screen) {
 
       case Screen::REFLOW:
-        title = "Reflow";
+        title = tr(langIndex, TextId::REFLOW);
         break;
 
       case Screen::BAKE:
-        title = "Bake";
+        title = tr(langIndex, TextId::BAKE);
         break;
 
       case Screen::DEVICE_TEST:
-        title = "Device Test";
+        title = tr(langIndex, TextId::DEVICE_TEST);
         break;
 
       case Screen::PREHEATER:
-        title = "Preheater";
+        title = tr(langIndex, TextId::PREHEATER);
         break;
 
       case Screen::GRAPH:
-        title = "Live Graph";
+        title = tr(langIndex, TextId::LIVE_GRAPH);
         break;
 
       case Screen::SIMULATION:
-        title = "Simulation";
+        title = tr(langIndex, TextId::SIMULATION);
         break;
 
       case Screen::CHARACTERIZE:
@@ -1633,10 +1831,6 @@ private:
     } else if (rt.state == RunState::COMPLETE) {
 
       statusColor = GREEN;
-
-    } else if (rt.state == RunState::CONFIRM) {
-
-      statusColor = AMBER;
     }
 
     drawHeader(title, status, statusColor);
@@ -1740,6 +1934,12 @@ private:
 
     drawGraph(hw, rt);
 
+    if (rt.state == RunState::PREVIEW && rt.hasTarget() && rt.active.count > 0) {
+      String summary =
+        "PK " + String((int)rt.active.peak()) + "C  " + clockString(rt.durationS());
+      rightText(summary, 309, 57, MUTED);
+    }
+
     // Information under graph
 
     if (rt.mode == Mode::CHARACTERIZE) {
@@ -1786,7 +1986,7 @@ private:
     } else {
 
       String profileLabel =
-        shorten(String(rt.active.name), 21);
+        shorten(String(rt.active.name), 20);
 
       int position = 0;
       int total = 0;
@@ -1806,15 +2006,34 @@ private:
         profiles.items[selectedProfile].mode == rt.mode
       ) {
         profileLabel +=
-          " " + String(position) +
-          "/" + String(total);
+          " (" + String(position) +
+          "/" + String(total) + ")";
       }
 
-      text(
+      // Show selected profile prominently inside a highlighted strip
+      canvas->fillRoundRect(
+        6,
+        193,
+        308,
+        21,
+        4,
+        SELECTED
+      );
+
+      canvas->fillRect(
+        6,
+        196,
+        3,
+        15,
+        GREEN
+      );
+
+      fontText(
         profileLabel,
-        9,
-        200,
-        WHITE
+        14,
+        208,
+        WHITE,
+        &FreeSans9pt7b
       );
 
       if (rt.mode == Mode::REFLOW) {
@@ -1822,8 +2041,8 @@ private:
         rightText(
           "LIQ " +
           String((int)rt.active.liquidus) +
-          " C",
-          310,
+          "C",
+          308,
           200,
           AMBER
         );
@@ -1832,7 +2051,7 @@ private:
 
         rightText(
           clockString(rt.durationS()),
-          310,
+          308,
           200,
           MUTED
         );
@@ -1856,9 +2075,9 @@ private:
         if (previewEditing) {
 
           drawFooter(
-            "UP/DN TEMP",
-            rt.simulated ? "OK SIMULATE" : "OK START",
-            "BACK PROFILES"
+            tr(langIndex, TextId::HINT_UPDN_TEMP),
+            rt.simulated ? tr(langIndex, TextId::HINT_OK_SIMULATE) : tr(langIndex, TextId::HINT_OK_START),
+            tr(langIndex, TextId::HINT_BACK_PROFILES)
           );
 
         } else if (
@@ -1868,43 +2087,31 @@ private:
         ) {
 
           drawFooter(
-            "UP/DN PROFILE",
-            "OK ADJUST",
-            "BACK"
+            tr(langIndex, TextId::HINT_UPDN_PROFILE),
+            tr(langIndex, TextId::HINT_OK_ADJUST),
+            tr(langIndex, TextId::HINT_BACK)
           );
 
         } else {
 
           drawFooter(
             rt.hasTarget()
-              ? "UP/DN ADJ"
-              : "UP/DN TIME",
-            rt.simulated ? "OK SIMULATE" : "OK START",
-            "BACK"
+              ? tr(langIndex, TextId::HINT_UPDN_ADJ)
+              : tr(langIndex, TextId::HINT_UPDN_TIME),
+            rt.simulated ? tr(langIndex, TextId::HINT_OK_SIMULATE) : tr(langIndex, TextId::HINT_OK_START),
+            tr(langIndex, TextId::HINT_BACK)
           );
         }
 
         break;
       }
 
-      case RunState::CONFIRM:
-
-        drawConfirm(rt, storage);
-
-        drawFooter(
-          "",
-          rt.simulated ? "OK SIMULATE" : "OK START",
-          "BACK CANCEL"
-        );
-
-        break;
-
       case RunState::RUNNING:
 
         drawFooter(
-          storage.logging ? "LOGGING" : "NO LOG",
-          rt.simulated ? "SIMULATION" : "TRACK ONLY",
-          "BACK STOP"
+          storage.logging ? tr(langIndex, TextId::LOGGING) : tr(langIndex, TextId::NO_LOG),
+          rt.simulated ? tr(langIndex, TextId::SIM_MODE) : tr(langIndex, TextId::TRACK_ONLY),
+          tr(langIndex, TextId::HINT_BACK_STOP)
         );
 
         break;
@@ -1912,9 +2119,9 @@ private:
       case RunState::COMPLETE:
 
         drawFooter(
-          "COMPLETE",
-          "OK PREVIEW",
-          "BACK"
+          tr(langIndex, TextId::COMPLETE),
+          tr(langIndex, TextId::HINT_OK_PREVIEW),
+          tr(langIndex, TextId::HINT_BACK)
         );
 
         break;
@@ -1922,9 +2129,9 @@ private:
       case RunState::STOPPED:
 
         drawFooter(
-          "STOPPED",
-          "OK PREVIEW",
-          "BACK"
+          tr(langIndex, TextId::STOPPED),
+          tr(langIndex, TextId::HINT_OK_PREVIEW),
+          tr(langIndex, TextId::HINT_BACK)
         );
 
         break;
@@ -1932,9 +2139,9 @@ private:
       case RunState::FAULT:
 
         drawFooter(
-          "SENSOR FAULT",
-          "OK RESET",
-          "BACK"
+          tr(langIndex, TextId::FAULT),
+          tr(langIndex, TextId::HINT_OK_RESET),
+          tr(langIndex, TextId::HINT_BACK)
         );
 
         break;
@@ -1943,105 +2150,12 @@ private:
 
         drawFooter(
           "",
-          "OK PREVIEW",
-          "BACK"
+          tr(langIndex, TextId::HINT_OK_PREVIEW),
+          tr(langIndex, TextId::HINT_BACK)
         );
 
         break;
     }
-  }
-
-  // ==========================================================
-  // Process confirmation
-  // ==========================================================
-
-  void drawConfirm(
-    Runtime &rt,
-    Storage &storage
-  ) {
-
-    canvas->fillRoundRect(
-      18,
-      76,
-      284,
-      106,
-      7,
-      HEADER
-    );
-
-    canvas->drawRoundRect(
-      18,
-      76,
-      284,
-      106,
-      7,
-      GREEN
-    );
-
-    String title;
-
-    if (rt.simulated) {
-
-      title = "Start simulation?";
-
-    } else if (!rt.hasTarget()) {
-
-      title = "Start recording?";
-
-    } else {
-
-      title = "Start tracking?";
-    }
-
-    fontCentered(
-      title,
-      160,
-      103,
-      WHITE,
-      &FreeSansBold9pt7b
-    );
-
-    if (rt.simulated) {
-
-      centered(
-        "Virtual temperature model",
-        160,
-        118,
-        MUTED
-      );
-
-      centered(
-        "No physical outputs",
-        160,
-        133,
-        GREEN
-      );
-
-    } else {
-
-      centered(
-        "Temperature monitoring only",
-        160,
-        118,
-        MUTED
-      );
-
-      centered(
-        "Stock heater remains independent",
-        160,
-        133,
-        AMBER
-      );
-    }
-
-    centered(
-      storage.filesystemReady
-        ? "Session logging available"
-        : "Storage unavailable - no log",
-      160,
-      157,
-      storage.filesystemReady ? GREEN : AMBER
-    );
   }
 
   // ==========================================================
@@ -2054,12 +2168,12 @@ private:
       hw.stockBusy || sendingStock;
 
     drawHeader(
-      "Manual",
+      tr(langIndex, TextId::MANUAL),
       stockSending
-        ? "SENDING"
+        ? tr(langIndex, TextId::SENDING)
         : hw.stockKnown
-          ? "SYNCHRONIZED"
-          : "VERIFY SET",
+          ? tr(langIndex, TextId::SYNCHRONIZED)
+          : tr(langIndex, TextId::SETUP),
       hw.stockKnown ? GREEN : AMBER
     );
 
@@ -2080,7 +2194,7 @@ private:
       81,
       82,
       hw.temperature.valid ? GREEN : RED,
-      &FreeSansBold12pt7b
+      &FreeSans12pt7b
     );
 
     centered(
@@ -2102,7 +2216,7 @@ private:
       238,
       82,
       PURPLE,
-      &FreeSansBold12pt7b
+      &FreeSans12pt7b
     );
 
     centered(
@@ -2186,7 +2300,7 @@ private:
     } else if (!hw.stockKnown) {
 
       centered(
-        "Stock setpoint not verified",
+        "! Stock setpoint not verified",
         160,
         169,
         AMBER
@@ -2217,15 +2331,15 @@ private:
     }
 
     drawFooter(
-      (!hw.stockKnown || manualConfirm || stockSending)
+      (!hw.stockKnown || stockSending)
         ? ""
-        : "UP/DN 5C",
+        : tr(langIndex, TextId::HINT_UPDN_ADJ),
       stockSending
         ? ""
-        : "OK SEND",
+        : tr(langIndex, TextId::HINT_OK_SEND),
       (hw.stockBusy || sendingStock)
-        ? "BACK CANCEL"
-        : "BACK"
+        ? tr(langIndex, TextId::HINT_BACK_CANCEL)
+        : tr(langIndex, TextId::HINT_BACK)
     );
   }
 
@@ -2236,8 +2350,8 @@ private:
   void drawStockSync(Hardware &hw) {
 
     drawHeader(
-      "Stock Sync",
-      "MANUAL",
+      tr(langIndex, TextId::STOCK_SYNC),
+      tr(langIndex, TextId::MANUAL),
       AMBER
     );
 
@@ -2257,7 +2371,7 @@ private:
       160,
       108,
       GREEN,
-      &FreeSansBold12pt7b
+      &FreeSans12pt7b
     );
 
     centered(
@@ -2289,9 +2403,9 @@ private:
     );
 
     drawFooter(
-      "UP/DN 1C",
-      "OK VERIFY",
-      "BACK"
+      tr(langIndex, TextId::HINT_UPDN_ADJ),
+      tr(langIndex, TextId::HINT_OK_VERIFY),
+      tr(langIndex, TextId::HINT_BACK)
     );
   }
 
@@ -2311,8 +2425,8 @@ private:
     };
 
     drawHeader(
-      "Calibration",
-      hw.temperature.valid ? "SENSOR OK" : "FAULT",
+      tr(langIndex, TextId::CALIBRATION),
+      hw.temperature.valid ? tr(langIndex, TextId::SENSOR_OK) : tr(langIndex, TextId::FAULT),
       hw.temperature.valid ? GREEN : RED
     );
 
@@ -2359,9 +2473,9 @@ private:
     }
 
     drawFooter(
-      "UP/DN NAV",
-      "OK SELECT",
-      "BACK"
+      tr(langIndex, TextId::HINT_NAV),
+      tr(langIndex, TextId::HINT_SELECT),
+      tr(langIndex, TextId::HINT_BACK)
     );
   }
 
@@ -2380,8 +2494,8 @@ private:
       reference - hw.temperature.filtered;
 
     drawHeader(
-      "Temp Calibration",
-      stable ? "STABLE" : "WAIT",
+      tr(langIndex, TextId::TEMP_CALIBRATION),
+      stable ? tr(langIndex, TextId::STABLE) : tr(langIndex, TextId::WAIT),
       stable ? GREEN : AMBER
     );
 
@@ -2402,7 +2516,7 @@ private:
       81,
       81,
       WHITE,
-      &FreeSansBold12pt7b
+      &FreeSans12pt7b
     );
 
     centered(
@@ -2417,7 +2531,7 @@ private:
       238,
       81,
       GREEN,
-      &FreeSansBold12pt7b
+      &FreeSans12pt7b
     );
 
     drawValueRow(
@@ -2467,9 +2581,9 @@ private:
     );
 
     drawFooter(
-      "UP/DN ADJ",
-      "OK SAVE",
-      "BACK"
+      tr(langIndex, TextId::HINT_UPDN_ADJ),
+      tr(langIndex, TextId::HINT_OK_SAVE),
+      tr(langIndex, TextId::HINT_BACK)
     );
   }
 
@@ -2480,8 +2594,8 @@ private:
   void drawHistory(Storage &storage) {
 
     drawHeader(
-      "History",
-      storage.filesystemReady ? "LITTLEFS" : "OFFLINE",
+      tr(langIndex, TextId::HISTORY),
+      storage.filesystemReady ? "LITTLEFS" : tr(langIndex, TextId::OFFLINE),
       storage.filesystemReady ? GREEN : RED
     );
 
@@ -2492,7 +2606,7 @@ private:
         160,
         96,
         WHITE,
-        &FreeSansBold9pt7b
+        &FreeSans9pt7b
       );
 
       centered(
@@ -2502,7 +2616,7 @@ private:
         AMBER
       );
 
-      drawFooter("", "", "BACK");
+      drawFooter("", "", tr(langIndex, TextId::HINT_BACK));
 
       return;
     }
@@ -2538,8 +2652,8 @@ private:
 
       drawFooter(
         "",
-        "SESSION LOGS",
-        "BACK"
+        tr(langIndex, TextId::SESSION_LOGS),
+        tr(langIndex, TextId::HINT_BACK)
       );
 
       return;
@@ -2575,9 +2689,9 @@ private:
     );
 
     drawFooter(
-      "UP/DN NAV",
-      "SESSION LOGS",
-      "BACK"
+      tr(langIndex, TextId::HINT_NAV),
+      tr(langIndex, TextId::SESSION_LOGS),
+      tr(langIndex, TextId::HINT_BACK)
     );
   }
 
@@ -2588,8 +2702,8 @@ private:
   void drawFan(Hardware &hw) {
 
     drawHeader(
-      "Fan Control",
-      "MANUAL",
+      tr(langIndex, TextId::FAN_CONTROL),
+      tr(langIndex, TextId::MANUAL),
       MUTED
     );
 
@@ -2609,7 +2723,7 @@ private:
       20,
       91,
       enabled ? GREEN : WHITE,
-      &FreeSansBold12pt7b
+      &FreeSans12pt7b
     );
 
     rightText(
@@ -2666,9 +2780,9 @@ private:
     );
 
     drawFooter(
-      "UP ON",
-      "DOWN OFF",
-      "BACK"
+      tr(langIndex, TextId::HINT_UP_ON),
+      tr(langIndex, TextId::HINT_DOWN_OFF),
+      tr(langIndex, TextId::HINT_BACK)
     );
   }
 
@@ -2688,12 +2802,12 @@ private:
     }
 
     drawHeader(
-      "WiFi",
+      tr(langIndex, TextId::WIFI),
       portalActive
-        ? "SETUP"
+        ? tr(langIndex, TextId::SETUP)
         : connected
-          ? "CONNECTED"
-          : "OFFLINE",
+          ? tr(langIndex, TextId::CONNECTED)
+          : tr(langIndex, TextId::OFFLINE),
       portalActive
         ? AMBER
         : connected
@@ -2708,7 +2822,7 @@ private:
         160,
         58,
         WHITE,
-        &FreeSansBold9pt7b
+        &FreeSans9pt7b
       );
 
       centered(
@@ -2758,8 +2872,8 @@ private:
 
       drawFooter(
         "",
-        "SETUP ACTIVE",
-        "BACK CANCEL"
+        tr(langIndex, TextId::SETUP_ACTIVE),
+        tr(langIndex, TextId::HINT_BACK_CANCEL)
       );
 
       return;
@@ -2767,47 +2881,46 @@ private:
 
     if (connected) {
 
-      drawValueRow(
-        "Network",
-        shorten(WiFi.SSID(), 25),
-        42,
+      text("NETWORK", 13, 33, MUTED);
+      rightText(
+        shorten(WiFi.SSID(), 22),
+        306,
+        33,
         WHITE
       );
 
-      drawValueRow(
-        "IP address",
-        WiFi.localIP().toString(),
-        65,
-        GREEN
-      );
-
-      drawValueRow(
-        "Signal",
+      text("IP ADDRESS", 13, 52, MUTED);
+      rightText(
         String(WiFi.RSSI()) + " dBm",
-        88,
-        WHITE
+        306,
+        52,
+        MUTED
+      );
+
+      centered(
+        WiFi.localIP().toString(),
+        160,
+        68,
+        GREEN,
+        2
       );
 
       canvas->drawFastHLine(
         12,
-        108,
+        95,
         296,
         BORDER
       );
 
-      drawValueRow(
-        "Web username",
-        "admin",
-        116,
-        WHITE
-      );
+      text("WEB LOGIN", 13, 108, MUTED);
+      rightText("admin", 306, 108, WHITE);
 
-      text("Web password", 13, 144, MUTED);
+      text("PASSWORD", 13, 128, MUTED);
 
-      rightText(
+      centered(
         accessPassword,
-        306,
-        137,
+        160,
+        142,
         GREEN,
         3
       );
@@ -2816,7 +2929,7 @@ private:
         "http://" + WiFi.localIP().toString(),
         160,
         177,
-        GREEN
+        WHITE
       );
 
       centered(
@@ -2833,7 +2946,7 @@ private:
         160,
         65,
         WHITE,
-        &FreeSansBold9pt7b
+        &FreeSans9pt7b
       );
 
       centered(
@@ -2866,9 +2979,9 @@ private:
     }
 
     drawFooter(
-      "UP CONNECT",
-      "OK SETUP",
-      "BACK"
+      tr(langIndex, TextId::HINT_UP_CONNECT),
+      tr(langIndex, TextId::HINT_OK_SETUP),
+      tr(langIndex, TextId::HINT_BACK)
     );
   }
 
@@ -2879,25 +2992,35 @@ private:
   void drawSettings() {
 
     drawHeader(
-      "Settings",
+      tr(langIndex, TextId::SETTINGS),
       LYRION_VERSION,
       MUTED
     );
 
-    static const char *const items[] = {
-
-      "Device Information",
-      "Update Firmware",
-      "Initialize Storage",
-      "Reset Calibration"
+    const char *const items[] = {
+      tr(langIndex, TextId::THEME),
+      tr(langIndex, TextId::BRIGHTNESS),
+      tr(langIndex, TextId::FOOTER_HINTS),
+      tr(langIndex, TextId::LANGUAGE),
+      tr(langIndex, TextId::DEVICE_INFO),
+      tr(langIndex, TextId::UPDATE_FIRMWARE),
+      tr(langIndex, TextId::INIT_STORAGE),
+      tr(langIndex, TextId::RESET_CALIBRATION)
     };
 
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 8; i++) {
+
+      String value;
+      if (i == 0) value = themeName(themeIndex);
+      else if (i == 1) value = String(brightness) + "%";
+      else if (i == 2) value = showHints ? tr(langIndex, TextId::ON) : tr(langIndex, TextId::OFF);
+      else if (i == 3) value = langCode(langIndex);
 
       drawRow(
         items[i],
-        38 + i * 31,
-        subCursor == i
+        27 + i * 21,
+        subCursor == i,
+        value
       );
     }
 
@@ -2928,8 +3051,8 @@ private:
 
       drawFooter(
         "",
-        "OK RESET",
-        "BACK CANCEL"
+        tr(langIndex, TextId::HINT_OK_RESET),
+        tr(langIndex, TextId::HINT_BACK_CANCEL)
       );
 
     } else if (formattingConfirm) {
@@ -2959,30 +3082,34 @@ private:
 
       drawFooter(
         "",
-        "OK ERASE",
-        "BACK CANCEL"
+        tr(langIndex, TextId::HINT_OK_ERASE),
+        tr(langIndex, TextId::HINT_BACK_CANCEL)
       );
 
     } else {
 
-      centered(
-        "LYRION REFLOW",
-        160,
-        180,
-        GREEN
-      );
+      if (millis() >= messageUntil) {
+        centered(
+          "Lyrion",
+          160,
+          196,
+          GREEN
+        );
 
-      centered(
-        "ESP32-S3 THERMAL INSTRUMENT",
-        160,
-        198,
-        MUTED
-      );
+        centered(
+          "Reflow Control",
+          160,
+          207,
+          MUTED
+        );
+      }
 
       drawFooter(
-        "UP/DN NAV",
-        "OK SELECT",
-        "BACK"
+        tr(langIndex, TextId::HINT_NAV),
+        (subCursor == 0 || subCursor == 1 || subCursor == 2 || subCursor == 3)
+          ? tr(langIndex, TextId::HINT_CYCLE)
+          : tr(langIndex, TextId::HINT_SELECT),
+        tr(langIndex, TextId::HINT_BACK)
       );
     }
   }
@@ -2997,8 +3124,8 @@ private:
   ) {
 
     drawHeader(
-      "Device Info",
-      "SYSTEM",
+      tr(langIndex, TextId::DEVICE_INFO),
+      tr(langIndex, TextId::SYSTEM),
       GREEN
     );
 
@@ -3074,8 +3201,8 @@ private:
 
     drawFooter(
       "",
-      "SYSTEM INFO",
-      "BACK"
+      tr(langIndex, TextId::SYSTEM_INFO),
+      tr(langIndex, TextId::HINT_BACK)
     );
   }
 
@@ -3086,7 +3213,7 @@ private:
   void drawFirmware() {
 
     drawHeader(
-      "Firmware",
+      tr(langIndex, TextId::FIRMWARE),
       "USB",
       GREEN
     );
@@ -3096,7 +3223,7 @@ private:
       160,
       63,
       WHITE,
-      &FreeSansBold12pt7b
+      &FreeSans12pt7b
     );
 
     centered(
@@ -3143,8 +3270,8 @@ private:
 
     drawFooter(
       "",
-      "USB UPDATE",
-      "BACK"
+      tr(langIndex, TextId::USB_UPDATE),
+      tr(langIndex, TextId::HINT_BACK)
     );
   }
 };

@@ -19,7 +19,7 @@ uint32_t lastSensor = 0;
 uint32_t lastRender = 0;
 
 uint32_t wifiConnectStarted = 0;
-uint32_t wifiDisableStarted = 0;
+uint32_t wifiDisableStarted = 0;  
 
 bool wifiDisableConfirm = false;
 
@@ -67,6 +67,10 @@ void setup() {
     hardware.estimatedSetpoint;
 
   displayReady = ui.begin();
+  ui.setTheme(storage.themeIndex);
+  ui.showHints = storage.showHints;
+  ui.setBrightness(storage.brightness);
+  ui.setLang(storage.langIndex);
 
   if (!displayReady) {
     hardware.stockRelease();
@@ -137,7 +141,8 @@ void loop() {
 
   if (hardware.stockBusy) {
     // Keep display transfers and network operations
-    // out of timing-sensitive button pulses.
+    // out of timing-sensitive button pulses, while still
+    // monitoring sensor faults.
     if (key == Key::BACK) {
       hardware.cancelStock();
 
@@ -146,8 +151,12 @@ void loop() {
       ui.showMessage("CANCELLED - VERIFY STOCK SET");
     }
 
-    // Yield instead of spinning tight; 1 ms is short
-    // compared with the 30/50 ms pulse timings.
+    if (now - lastSensor >= SENSOR_INTERVAL_MS) {
+      lastSensor = now;
+      hardware.sampleTemperature(now);
+      runtime.update(now, hardware, storage);
+    }
+
     delay(1);
 
     return;
@@ -364,34 +373,59 @@ void handleKey(Key key) {
           break;
 
         case 2:
-          openProcess(
-            Screen::DEVICE_TEST,
-            Mode::DEVICE_TEST
-          );
-          break;
-
-        case 3:
           ui.manualTarget =
             hardware.estimatedSetpoint;
 
           ui.open(Screen::MANUAL);
           break;
 
-        case 4:
-          openProcess(
-            Screen::PREHEATER,
-            Mode::PREHEATER
-          );
-          break;
-
-        case 5:
+        case 3:
           openProcess(
             Screen::GRAPH,
             Mode::GRAPH
           );
           break;
 
-        case 6:
+        case 4:
+          ui.open(Screen::TOOLS);
+          break;
+
+        case 5:
+          ui.open(Screen::SYSTEM);
+          break;
+      }
+
+      break;
+    }
+
+    case Screen::TOOLS: {
+      if (direction) {
+        ui.subCursor = (ui.subCursor + direction + 6) % 6;
+      }
+
+      if (key == Key::BACK) {
+        ui.open(Screen::HOME);
+        break;
+      }
+
+      if (key != Key::OK) break;
+
+      switch (ui.subCursor) {
+        case 0:
+          openProcess(
+            Screen::PREHEATER,
+            Mode::PREHEATER
+          );
+          break;
+
+        case 1:
+          openProcess(
+            Screen::DEVICE_TEST,
+            Mode::DEVICE_TEST
+          );
+          break;
+
+        case 2:
           openProcess(
             Screen::SIMULATION,
             Mode::REFLOW,
@@ -399,23 +433,40 @@ void handleKey(Key key) {
           );
           break;
 
-        case 7:
-          ui.open(Screen::CALIBRATION);
-          break;
-
-        case 8:
-          ui.open(Screen::HISTORY);
-          break;
-
-        case 9:
+        case 3:
           ui.open(Screen::FAN);
           break;
 
-        case 10:
+        case 4:
+          ui.open(Screen::CALIBRATION);
+          break;
+
+        case 5:
+          ui.open(Screen::HISTORY);
+          break;
+      }
+
+      break;
+    }
+
+    case Screen::SYSTEM: {
+      if (direction) {
+        ui.subCursor = (ui.subCursor + direction + 2) % 2;
+      }
+
+      if (key == Key::BACK) {
+        ui.open(Screen::HOME);
+        break;
+      }
+
+      if (key != Key::OK) break;
+
+      switch (ui.subCursor) {
+        case 0:
           ui.open(Screen::WIFI);
           break;
 
-        case 11:
+        case 1:
           ui.open(Screen::SETTINGS);
           break;
       }
@@ -435,12 +486,7 @@ void handleKey(Key key) {
 
     case Screen::MANUAL: {
       if (key == Key::BACK) {
-        if (ui.manualConfirm) {
-          ui.manualConfirm = false;
-        } else {
-          ui.open(Screen::HOME);
-        }
-
+        ui.open(Screen::HOME);
         break;
       }
 
@@ -455,7 +501,7 @@ void handleKey(Key key) {
         break;
       }
 
-      if (direction && !ui.manualConfirm) {
+      if (direction) {
         ui.manualTarget = constrain(
           ui.manualTarget - direction * 5,
           STOCK_MIN,
@@ -566,7 +612,7 @@ void handleKey(Key key) {
       }
 
       if (key == Key::BACK) {
-        ui.open(Screen::HOME);
+        ui.open(Screen::TOOLS);
       }
 
       break;
@@ -582,7 +628,7 @@ void handleKey(Key key) {
         wifiDisableStarted = 0;
         wifiDisableConfirm = false;
 
-        ui.open(Screen::HOME);
+        ui.open(Screen::SYSTEM);
         break;
       }
 
@@ -638,7 +684,7 @@ void handleKey(Key key) {
       }
 
       if (key == Key::BACK) {
-        ui.open(Screen::HOME);
+        ui.open(Screen::TOOLS);
       }
 
       if (key == Key::OK) {
@@ -856,12 +902,19 @@ void handleProcessKey(Key key) {
     bool calibration =
       ui.screen == Screen::CHARACTERIZE;
 
+    bool fromTools =
+      ui.screen == Screen::PREHEATER ||
+      ui.screen == Screen::DEVICE_TEST ||
+      ui.screen == Screen::SIMULATION;
+
     runtime.reset();
 
     ui.open(
       calibration
-      ? Screen::CALIBRATION
-      : Screen::HOME
+        ? Screen::CALIBRATION
+        : fromTools
+          ? Screen::TOOLS
+          : Screen::HOME
     );
 
     return;
@@ -1027,7 +1080,7 @@ void handleCalibrationKey(Key key) {
   }
 
   if (key == Key::BACK) {
-    ui.open(Screen::HOME);
+    ui.open(Screen::TOOLS);
     return;
   }
 
@@ -1163,31 +1216,63 @@ void handleSettingsKey(Key key) {
   }
 
   if (key == Key::DOWN) {
-    ui.subCursor = min(3, ui.subCursor + 1);
+    ui.subCursor = min(7, ui.subCursor + 1);
   }
 
   if (key == Key::BACK) {
-    ui.open(Screen::HOME);
+    ui.open(Screen::SYSTEM);
     return;
   }
 
   if (key != Key::OK) return;
 
   switch (ui.subCursor) {
-    case 0:
+    case 0: {
+      uint8_t next = (ui.themeIndex + 1) % 5;
+      ui.setTheme(next);
+      storage.saveTheme(next);
+      ui.showMessage(String("THEME: ") + Interface::themeName(next));
+      break;
+    }
+
+    case 1: {
+      uint8_t next = ui.brightness >= 100 ? 25 : ui.brightness + 25;
+      ui.setBrightness(next);
+      storage.setBrightness(next);
+      ui.dirty = true;
+      break;
+    }
+
+    case 2: {
+      bool next = !ui.showHints;
+      ui.showHints = next;
+      storage.setShowHints(next);
+      ui.dirty = true;
+      break;
+    }
+
+    case 3: {
+      uint8_t next = (ui.langIndex + 1) % LANG_COUNT;
+      ui.setLang(next);
+      storage.setLang(next);
+      ui.showMessage(String("LANG: ") + langCode(next));
+      break;
+    }
+
+    case 4:
       ui.open(Screen::DEVICE_INFO);
       break;
 
-    case 1:
+    case 5:
       hardware.stockRelease();
       ui.open(Screen::FIRMWARE);
       break;
 
-    case 2:
+    case 6:
       ui.formattingConfirm = true;
       break;
 
-    case 3:
+    case 7:
       ui.resetConfirm = true;
       break;
   }

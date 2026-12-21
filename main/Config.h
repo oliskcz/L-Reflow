@@ -3,7 +3,7 @@
 #include <Arduino.h>
 #include <math.h>
 
-#define LYRION_VERSION "1.0.0-dev"
+#define LYRION_VERSION "1.0.0"
 #define LYRION_DEVICE  "Lyrion S3"
 
 // ============================================================
@@ -104,49 +104,49 @@ constexpr uint16_t rgb565(
 
 namespace Theme {
   constexpr uint16_t BG =
-    rgb565(10,13,12);
+    rgb565(9,12,11);
 
   constexpr uint16_t PANEL =
-    rgb565(17,22,20);
+    rgb565(16,21,19);
 
   constexpr uint16_t HEADER =
-    rgb565(21,27,24);
+    rgb565(22,29,26);
 
   constexpr uint16_t SELECTED =
-    rgb565(22,51,38);
+    rgb565(19,43,32);
 
   constexpr uint16_t GREEN =
-    rgb565(85,230,155);
+    rgb565(77,224,148);
 
   constexpr uint16_t WHITE =
-    rgb565(237,243,239);
+    rgb565(235,242,238);
 
   constexpr uint16_t MUTED =
-    rgb565(147,164,155);
+    rgb565(168,188,178);
 
   constexpr uint16_t DIM =
-    rgb565(86,105,94);
+    rgb565(127,148,138);
 
   constexpr uint16_t BORDER =
-    rgb565(41,51,46);
+    rgb565(36,48,42);
 
   constexpr uint16_t GRID =
-    rgb565(34,47,40);
+    rgb565(28,39,34);
 
   constexpr uint16_t PURPLE =
-    rgb565(180,154,250);
+    rgb565(179,152,250);
 
   constexpr uint16_t BLUE =
-    rgb565(100,181,246);
+    rgb565(108,182,247);
 
   constexpr uint16_t AMBER =
-    rgb565(255,175,82);
+    rgb565(245,176,65);
 
   constexpr uint16_t RED =
-    rgb565(255,98,98);
+    rgb565(255,107,107);
 
   constexpr uint16_t HOT_ZONE =
-    rgb565(32,24,22);
+    rgb565(38,28,20);
 }
 
 // ============================================================
@@ -155,6 +155,8 @@ namespace Theme {
 
 enum class Screen : uint8_t {
   HOME,
+  TOOLS,
+  SYSTEM,
   REFLOW,
   BAKE,
   DEVICE_TEST,

@@ -424,7 +424,7 @@ private:
     rateCount++;
 
     if (rateCount < 8) {
-      temperature.rate = 0;
+      temperature.rate = NAN;
       return;
     }
 

@@ -34,6 +34,7 @@ public:
 
   // Over-the-air update state.
   bool updateActive = false;
+  bool updateCheckedFirstByte = false;
   String updateError;
   uint32_t rebootAt = 0;
 
@@ -219,16 +220,17 @@ public:
       address = WiFi.localIP().toString();
 
       server.handleClient();
-
-      if (rebootAt && millis() > rebootAt) {
-        ESP.restart();
-      }
     } else {
       address = "";
 
       if (serverRunning) {
         stopServer();
       }
+    }
+
+    // Reboot after a successful OTA even if Wi-Fi drops right after upload.
+    if (rebootAt && millis() > rebootAt) {
+      ESP.restart();
     }
   }
 
@@ -359,6 +361,8 @@ private:
         return;
       }
 
+      server.sendHeader("Cache-Control", "public, max-age=300");
+
       server.streamFile(
         file,
         "application/javascript"
@@ -377,6 +381,8 @@ private:
         error(404, "Stylesheet not found.");
         return;
       }
+
+      server.sendHeader("Cache-Control", "public, max-age=300");
 
       server.streamFile(file, "text/css");
       file.close();
@@ -432,6 +438,8 @@ private:
 
       doc["storage"] = storage->filesystemReady;
       doc["freeBytes"] = storage->freeBytes();
+      doc["theme"] = storage->themeIndex;
+      doc["lang"] = storage->langIndex;
 
       doc["version"] = LYRION_VERSION;
 
@@ -703,6 +711,7 @@ private:
         if (upload.status == UPLOAD_FILE_START) {
           updateError = "";
           updateActive = false;
+          updateCheckedFirstByte = false;
 
           if (!server.authenticate(
                 "admin",
@@ -739,12 +748,14 @@ private:
           if (!updateActive) return;
 
           // ESP32 images always start with 0xE9.
-          if (upload.totalSize == upload.currentSize &&
-              upload.buf[0] != 0xE9) {
-            updateError = "Not an ESP32 firmware image.";
-            Update.abort();
-            updateActive = false;
-            return;
+          if (!updateCheckedFirstByte && upload.currentSize > 0) {
+            updateCheckedFirstByte = true;
+            if (upload.buf[0] != 0xE9) {
+              updateError = "Not an ESP32 firmware image.";
+              Update.abort();
+              updateActive = false;
+              return;
+            }
           }
 
           if (
