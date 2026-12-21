@@ -1,12 +1,36 @@
 # Lyrion Reflow
 
 Lyrion Reflow is an open-source hardware and software kit for DIY closed-loop PCB reflowing. It runs **Lyrion Reflow Control** on an ESP32-S3 as a mod for a hotplate or reflow oven, reading plate temperature and following solder paste profile graphs.
+Lyrion Reflow is an open-source hardware and software kit for DIY closed-loop PCB reflowing. It runs Lyrion Reflow Control on an ESP32-S3 as a mod for a hotplate or reflow oven, reading plate temperature and following solder paste profile graphs.
 
 So far it only exists as a perfboard build; a custom PCB is planned. Firmware `1.0.0` drives a 320x240 ST7789 display, serves a React web UI over Wi-Fi, logs sessions to flash, and pulses the buttons on the stock controller instead of switching mains power.
 
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 [![Hardware](https://img.shields.io/badge/hardware-ESP32--S3-orange?style=flat-square)](#hardware)
 [![Release](https://img.shields.io/badge/release-1.0.0-green?style=flat-square)](https://github.com/oliskcz/L-Reflow/releases/tag/v1.0.0)
+
+![BYA 1010 hotplate modded with the Lyrion Reflow ESP32-S3 prototype](assets/hotplate-mod-bench.jpg)
+
+More build photos (wiring, stock controller mod, display and ESP32 boards, fan) are in [`assets/`](assets/).
+
+## Features
+
+Device UI (320x240 ST7789, 4 buttons):
+- 6-item Home menu (no scrolling): Reflow, Bake, Manual, Live Graph, Tools, System.
+- Tools submenu: Preheater, Device Test, Simulation, Fan Control, Calibration (offset + thermal tests), History.
+- System submenu: Setup WiFi (large IP and web password display) and Settings.
+- Live temperature strip with `! HOT` warning above 50 °C, rate (°C/s), fan status, and Wi-Fi dot on every screen.
+- Profile preview with highlighted profile strip, peak/duration callout, live graph, and stage indicators (`Preheat`, `Soak`, `Reflow`, `Cool`).
+- 5 color themes (Green, Blue, Red, Yellow, Orange), PWM brightness (`25 / 50 / 75 / 100%`), toggleable footer hints, and 5 languages (`EN`, `ES`, `RU`, `ZH`, `SK`) rendered natively via `U8g2_for_Adafruit_GFX`. All settings persist in NVS.
+- Instant start on OK (no confirmation popups for tracking, recording, simulation, or manual setpoint moves).
+
+Web UI (React, served from LittleFS):
+- 4 tabs: Monitor, Profiles, Sessions, System.
+- Automatic theme and language sync with the device via `GET /api/status` (all 5 languages).
+- Monitor: hero plate temperature readout, KPI grid (estimated setpoint, target, fan, session state, elapsed, time above liquidus), and interactive hover/touch graph.
+- Profiles: Reflow, Bake, and Device Test in one editor with draggable graph points, dynamic axis scaling, left-click to add points, right-click to remove points, Undo/Redo (`Ctrl+Z` / `Ctrl+Shift+Z`), flat 2-point Bake hold, simple/advanced Reflow table, inline validation highlighting, time scaling, JSON import/export, and live curve overlay.
+- Sessions: inline CSV graph preview with mode, peak, duration, and sample count, refresh button, and CSV download.
+- System: grouped diagnostics (Sensor, Runtime, System) and over-the-air (OTA) firmware upload with drag-and-drop and progress bar.
 
 ## Hardware
 
@@ -64,6 +88,7 @@ Once flashed with `main/partitions.csv`, you can update firmware over Wi-Fi:
 1. In Arduino IDE run Sketch -> Export Compiled Binary and grab `main.ino.bin` (or download `LRC-<version>.bin` from Releases).
 2. Open `http://<device-ip>` and sign in as `admin` with the 8-character password shown on the device's Wi-Fi screen.
 3. Go to Firmware, pick the `.bin`, click Install firmware, and wait ~20s for reboot.
+3. Go to System -> Firmware, pick the `.bin`, click Install firmware, and wait ~20s for reboot.
 
 OTA updates the firmware only (web UI changes in `main/data/www` still need a LittleFS USB upload). Stop any active session first, and only use it on a trusted network.
 
