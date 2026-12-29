@@ -91,6 +91,7 @@ public:
 
   uint8_t fanPercent[2] = {0, 0};
 
+  int16_t stockMinSetpoint = STOCK_DEFAULT_MIN;
   int16_t estimatedSetpoint = 100;
 
   bool stockKnown = false;
@@ -182,7 +183,6 @@ public:
 
     temperature.adcMv = (uint32_t)median;
     temperature.raw = raw;
-    temperature.timestamp = now;
 
     bool valid =
       isfinite(raw) &&
@@ -192,6 +192,17 @@ public:
       raw <= SENSOR_MAX_C;
 
     if (!valid) {
+      invalidStreak++;
+
+      // Ignore brief EMI spikes (e.g. mains relay switching)
+      // until SENSOR_FAULT_COUNT consecutive reads fail.
+      if (invalidStreak < SENSOR_FAULT_COUNT &&
+          temperature.valid &&
+          isfinite(temperature.filtered)) {
+        return true;
+      }
+
+      temperature.timestamp = now;
       temperature.valid = false;
       temperature.filtered = NAN;
       temperature.calibrated = NAN;
@@ -200,6 +211,9 @@ public:
       rateCount = 0;
       return false;
     }
+
+    invalidStreak = 0;
+    temperature.timestamp = now;
 
     if (!isfinite(temperature.filtered)) {
       temperature.filtered = raw;
@@ -241,14 +255,23 @@ public:
     if (pin < 0) return false;
 
     percent = min((int)percent, 100);
+    uint8_t previous = fanPercent[index];
 
     if (!FAN_PWM_VALIDATED) {
       if (percent != 0 && percent != 100) {
         return false;
       }
 
+      fanKickUntil[index] = 0;
       digitalWrite(pin, percent ? HIGH : LOW);
-    } else {
+    } else if (percent == 0) {
+      fanKickUntil[index] = 0;
+      ledcWrite(pin, 0);
+    } else if (previous == 0 && percent < 100) {
+      // Brief 100% kick-start pulse so DC fans don't stall at low PWM.
+      fanKickUntil[index] = millis() + FAN_KICKSTART_MS;
+      ledcWrite(pin, 255);
+    } else if (fanKickUntil[index] == 0) {
       ledcWrite(pin, (percent * 255UL) / 100);
     }
 
@@ -256,11 +279,38 @@ public:
     return true;
   }
 
+  void updateFan(uint32_t now) {
+    if (!FAN_PWM_VALIDATED) return;
+
+    for (uint8_t i = 0; i < 2; i++) {
+      if (fanKickUntil[i] == 0) continue;
+
+      if ((int32_t)(now - fanKickUntil[i]) >= 0) {
+        fanKickUntil[i] = 0;
+        int pin = i == 0 ? FAN1_PIN : FAN2_PIN;
+        if (pin >= 0) {
+          ledcWrite(pin, (fanPercent[i] * 255UL) / 100);
+        }
+      }
+    }
+  }
+
+  void setStockMin(int16_t minC) {
+    stockMinSetpoint = constrain(minC, (int16_t)STOCK_MIN, (int16_t)STOCK_MAX_MIN_LIMIT);
+    if (estimatedSetpoint < stockMinSetpoint) {
+      estimatedSetpoint = stockMinSetpoint;
+    }
+  }
+
+  bool isStockPulseIdle() const {
+    return !stockBusy || pulseState == 2;
+  }
+
   void synchronizeStock(int16_t setpoint) {
     if (stockBusy) return;
 
     estimatedSetpoint =
-      constrain(setpoint, STOCK_MIN, STOCK_MAX);
+      constrain(setpoint, stockMinSetpoint, (int16_t)STOCK_MAX);
 
     stockKnown = true;
   }
@@ -269,7 +319,7 @@ public:
     if (stockBusy || !stockKnown) return false;
 
     if (
-      target < STOCK_MIN ||
+      target < stockMinSetpoint ||
       target > STOCK_MAX
     ) {
       return false;
@@ -289,11 +339,37 @@ public:
     stockKnown = false;
     stockBusy = true;
     stockCompleted = false;
+    queuedStockTarget = -1;
 
     stockRelease();
     pulse(STOCK_SET, millis());
 
     return true;
+  }
+
+  // Cleanly close an in-flight stock button burst by sending ENT
+  // without losing setpoint sync, optionally chaining a follow-up
+  // move (e.g. immediate shutdown to stockMinSetpoint).
+  void finishStockEarly(int16_t followUpTarget = -1) {
+    if (!stockBusy) {
+      if (followUpTarget >= stockMinSetpoint &&
+          followUpTarget <= STOCK_MAX &&
+          stockKnown &&
+          estimatedSetpoint != followUpTarget) {
+        startStockMove(followUpTarget);
+      }
+      return;
+    }
+
+    queuedStockTarget = followUpTarget;
+
+    if (stockStage == 0) {
+      stockRemaining = 0;
+      stockTarget = estimatedSetpoint;
+    } else if (stockStage == 1) {
+      stockRemaining = 0;
+      stockTarget = estimatedSetpoint;
+    }
   }
 
   void stockRelease() {
@@ -309,6 +385,7 @@ public:
     stockBusy = false;
     stockKnown = false;
     stockCompleted = false;
+    queuedStockTarget = -1;
     pulseState = 0;
   }
 
@@ -318,6 +395,14 @@ public:
     if (pulseState == 1) {
       if (now - pulseStarted >= STOCK_PRESS_MS) {
         digitalWrite(activePin, LOW);
+
+        if (stockStage == 1) {
+          estimatedSetpoint = constrain(
+            (int16_t)(estimatedSetpoint + (stockStepPin == STOCK_UP ? 1 : -1)),
+            stockMinSetpoint,
+            (int16_t)STOCK_MAX
+          );
+        }
 
         pulseStarted = now;
         pulseState = 2;
@@ -333,13 +418,20 @@ public:
     }
 
     if (stockStage == 0) {
-      stockStage = 1;
-      pulse(stockStepPin, now);
+      if (stockRemaining > 0) {
+        stockStage = 1;
+        pulse(stockStepPin, now);
+      } else {
+        stockStage = 2;
+        pulse(STOCK_ENT, now);
+      }
       return;
     }
 
     if (stockStage == 1) {
-      stockRemaining--;
+      if (stockRemaining > 0) {
+        stockRemaining--;
+      }
 
       if (stockRemaining > 0) {
         pulse(stockStepPin, now);
@@ -365,21 +457,35 @@ public:
     stockKnown = true;
 
     pulseState = 0;
+
+    if (queuedStockTarget >= stockMinSetpoint &&
+        queuedStockTarget <= STOCK_MAX) {
+      int16_t nextTarget = queuedStockTarget;
+      queuedStockTarget = -1;
+
+      if (nextTarget != estimatedSetpoint) {
+        startStockMove(nextTarget);
+      }
+    }
   }
 
 private:
-  static constexpr int RATE_POINTS = 20;
+  static constexpr int RATE_POINTS = 12;
 
   float rateTemps[RATE_POINTS] = {};
   uint32_t rateTimes[RATE_POINTS] = {};
   int rateCount = 0;
 
+  uint32_t fanKickUntil[2] = {0, 0};
+
+  uint8_t invalidStreak = 0;
   uint8_t pulseState = 0;
   uint8_t activePin = 0;
   uint8_t stockStepPin = 0;
   uint8_t stockStage = 0;
 
   int16_t stockTarget = 0;
+  int16_t queuedStockTarget = -1;
   uint32_t pulseStarted = 0;
 
   void setupFan(int pin) {
@@ -423,7 +529,7 @@ private:
     rateTimes[rateCount] = now;
     rateCount++;
 
-    if (rateCount < 8) {
+    if (rateCount < 5) {
       temperature.rate = NAN;
       return;
     }

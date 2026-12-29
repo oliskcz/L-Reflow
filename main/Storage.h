@@ -15,6 +15,7 @@ public:
 
   float offset = 0;
   int savedSetpoint = 100;
+  int stockMin = STOCK_DEFAULT_MIN;
 
   uint8_t savedProfile = 0;
 
@@ -37,9 +38,15 @@ public:
       offset = 0;
     }
 
+    stockMin = constrain(
+      prefs.getShort("smin", STOCK_DEFAULT_MIN),
+      STOCK_MIN,
+      STOCK_MAX_MIN_LIMIT
+    );
+
     savedSetpoint = constrain(
       prefs.getShort("sp", 100),
-      STOCK_MIN,
+      stockMin,
       STOCK_MAX
     );
 
@@ -87,8 +94,13 @@ public:
   }
 
   void saveSetpoint(int value) {
-    savedSetpoint = value;
-    prefs.putShort("sp", value);
+    savedSetpoint = constrain(value, stockMin, STOCK_MAX);
+    prefs.putShort("sp", savedSetpoint);
+  }
+
+  void saveStockMin(int value) {
+    stockMin = constrain(value, STOCK_MIN, STOCK_MAX_MIN_LIMIT);
+    prefs.putShort("smin", stockMin);
   }
 
   void saveProfileIndex(uint8_t index) {

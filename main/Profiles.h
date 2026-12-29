@@ -1159,6 +1159,8 @@ private:
     addSAC305();
 
     addSn42Bi58();
+
+    addChipQuikTS391LT50();
   }
 
 
@@ -1314,6 +1316,60 @@ private:
     p->addPoint(270,   138,      0,    0);
 
     p->addPoint(390,    50,      0,    0);
+
+    commitFactoryProfile(p);
+  }
+
+
+  // ==========================================================
+  // PROFILE 4
+  // ChipQuik TS391LT50
+  //
+  // Low-temperature no-clean paste (ROL0, T4, 50g)
+  // Alloy:    Sn42/Bi57.6/Ag0.4
+  // Liquidus: 138 C
+  // Peak:     165 C (10 s hold, 60 s TAL)
+  // Duration: 360 seconds
+  // ==========================================================
+
+  void addChipQuikTS391LT50() {
+
+    Profile *p = createFactoryProfile(
+      "ChipQuik TS391LT50",
+      "Sn42/Bi57.6/Ag0.4 T4",
+      Mode::REFLOW
+    );
+
+    if (p == nullptr) {
+
+      return;
+    }
+
+    p->liquidus = 138.0f;
+
+    p->preheatEnd = 90;
+
+    p->soakEnd = 180;
+
+    p->reflowEnd = 270;
+
+    //         Time    Temp    Fan1  Fan2
+
+    p->addPoint(0,      25,      0,    0);
+
+    p->addPoint(90,     90,      0,    0);
+
+    p->addPoint(180,   130,      0,    0);
+
+    p->addPoint(210,   138,      0,    0);
+
+    p->addPoint(235,   165,      0,    0);
+
+    p->addPoint(245,   165,      0,    0);
+
+    p->addPoint(270,   138,      0,    0);
+
+    p->addPoint(360,    50,      0,    0);
 
     commitFactoryProfile(p);
   }

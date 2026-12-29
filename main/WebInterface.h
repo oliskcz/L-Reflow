@@ -229,7 +229,7 @@ public:
     }
 
     // Reboot after a successful OTA even if Wi-Fi drops right after upload.
-    if (rebootAt && millis() > rebootAt) {
+    if (rebootAt && (int32_t)(millis() - rebootAt) >= 0) {
       ESP.restart();
     }
   }
@@ -408,6 +408,9 @@ private:
 
       doc["setpoint"] =
         hardware->estimatedSetpoint;
+
+      doc["stockMin"] =
+        hardware->stockMinSetpoint;
 
       doc["setpointVerified"] =
         hardware->stockKnown;

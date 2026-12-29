@@ -3,7 +3,7 @@
 #include <Arduino.h>
 #include <math.h>
 
-#define LYRION_VERSION "1.0.1"
+#define LYRION_VERSION "1.0.2"
 #define LYRION_DEVICE  "Lyrion S3"
 
 // ============================================================
@@ -54,6 +54,8 @@ constexpr uint8_t STOCK_DOWN = 18;
 
 constexpr int STOCK_MIN = 0;
 constexpr int STOCK_MAX = 400;
+constexpr int STOCK_DEFAULT_MIN = 50;
+constexpr int STOCK_MAX_MIN_LIMIT = 150;
 
 constexpr uint32_t STOCK_PRESS_MS = 30;
 constexpr uint32_t STOCK_GAP_MS = 50;
@@ -72,15 +74,24 @@ constexpr int16_t CTRL_MIN_STEP_C = 5;
 constexpr int16_t CTRL_MAX_STEP_C = 40;
 
 // Feedforward lookahead along the profile curve (seconds) for
-// ramping modes (Reflow) and PD gains mapped to setpoint bias.
+// ramping modes (Reflow) and PID gains mapped to setpoint bias.
 constexpr float CTRL_LOOKAHEAD_S = 8.0f;
 constexpr float CTRL_KP = 1.6f;
+constexpr float CTRL_KI = 0.035f;
+constexpr float CTRL_KI_MAX_BIAS_C = 30.0f;
 constexpr float CTRL_KD = 3.0f;
 
-// Proportional PWM fan cooling thresholds.
+// Proportional PWM fan cooling thresholds with hysteresis
+// and kick-start pulse for reliable DC fan startup.
 constexpr float FAN_ON_ERROR_C = 3.0f;
+constexpr float FAN_OFF_ERROR_C = 1.5f;
 constexpr float FAN_FULL_ERROR_C = 18.0f;
 constexpr uint8_t FAN_MIN_PCT = 25;
+constexpr uint32_t FAN_KICKSTART_MS = 200;
+
+// Keep fan running after COMPLETE/STOPPED until plate cools
+// below this threshold.
+constexpr float POST_RUN_COOL_C = 60.0f;
 
 // ============================================================
 // TEMPERATURE
@@ -93,10 +104,11 @@ constexpr float TEMP_OFFSET_MV = 500.0f;
 constexpr float TEMP_MV_PER_C = 5.0f;
 constexpr float ADC_SCALE = 1.02f;
 
-constexpr float FILTER_ALPHA = 0.15f;
+constexpr float FILTER_ALPHA = 0.22f;
 
 constexpr uint8_t ADC_SAMPLES = 32;
 constexpr uint32_t SENSOR_INTERVAL_MS = 250;
+constexpr uint8_t SENSOR_FAULT_COUNT = 4;
 
 constexpr float SENSOR_MIN_C = -10.0f;
 constexpr float SENSOR_MAX_C = 500.0f;
@@ -197,7 +209,8 @@ enum class Screen : uint8_t {
   SETTINGS,
   DEVICE_INFO,
   FIRMWARE,
-  STOCK_SYNC
+  STOCK_SYNC,
+  STOCK_MIN
 };
 
 enum class Mode : uint8_t {

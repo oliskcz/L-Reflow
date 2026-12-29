@@ -48,9 +48,10 @@ void setup() {
   storage.begin();
 
   hardware.setCalibration(storage.offset);
+  hardware.setStockMin(storage.stockMin);
 
   hardware.estimatedSetpoint =
-    storage.savedSetpoint;
+    max(storage.savedSetpoint, storage.stockMin);
 
   profiles.begin();
   storage.loadProfiles(profiles);
@@ -120,6 +121,7 @@ void loop() {
 
   if (!displayReady) {
     hardware.stockRelease();
+    hardware.updateFan(now);
 
     // Keep the web dashboard's reading live even
     // without a display.
@@ -136,25 +138,55 @@ void loop() {
   }
 
   hardware.updateStock(now);
+  hardware.updateFan(now);
 
   Key key = hardware.readButtons(now);
 
   if (hardware.stockBusy) {
-    // Keep display transfers and network operations
-    // out of timing-sensitive button pulses, while still
-    // monitoring sensor faults.
+    // Keep timing-sensitive HIGH button pulses uninterrupted,
+    // while still handling BACK, sensor faults, and throttled
+    // display updates during LOW gaps.
     if (key == Key::BACK) {
-      hardware.cancelStock();
+      if (runtime.running()) {
+        runtime.stop(
+          storage,
+          RunState::STOPPED,
+          &hardware
+        );
 
-      ui.sendingStock = false;
+        ui.sendingStock = false;
+        ui.showMessage("SESSION STOPPED");
+      } else if (ui.sendingStock) {
+        hardware.cancelStock();
 
-      ui.showMessage("CANCELLED - VERIFY STOCK SET");
+        ui.sendingStock = false;
+
+        ui.showMessage("CANCELLED - VERIFY STOCK SET");
+      } else {
+        // Automated post-run cooldown move: finish cleanly with ENT
+        // so setpoint sync is preserved.
+        hardware.finishStockEarly();
+        ui.showMessage("HEATER MOVE STOPPED");
+      }
     }
 
     if (now - lastSensor >= SENSOR_INTERVAL_MS) {
       lastSensor = now;
       hardware.sampleTemperature(now);
       runtime.update(now, hardware, storage);
+    }
+
+    if (
+      hardware.isStockPulseIdle() &&
+      now - lastRender >= 500
+    ) {
+      lastRender = now;
+      ui.render(
+        hardware,
+        runtime,
+        profiles,
+        storage
+      );
     }
 
     delay(1);
@@ -165,13 +197,20 @@ void loop() {
   if (hardware.stockCompleted) {
     hardware.stockCompleted = false;
 
+    bool wasManualSend = ui.sendingStock;
     ui.sendingStock = false;
 
-    storage.saveSetpoint(
-      hardware.estimatedSetpoint
-    );
+    // Avoid NVS flash wear and toast spam on every automated
+    // PID step; persist setpoint once when idle/session ends.
+    if (!runtime.running()) {
+      storage.saveSetpoint(
+        hardware.estimatedSetpoint
+      );
 
-    ui.showMessage("SETPOINT UPDATED");
+      if (wasManualSend) {
+        ui.showMessage("SETPOINT UPDATED");
+      }
+    }
   }
 
   if (now - lastSensor >= SENSOR_INTERVAL_MS) {
@@ -180,6 +219,7 @@ void loop() {
   }
 
   runtime.update(now, hardware, storage);
+  runtime.updatePostRun(hardware);
 
   if (key != Key::NONE) {
     handleKey(key);
@@ -419,6 +459,7 @@ void handleKey(Key key) {
           break;
 
         case 1:
+          ui.returnScreen = Screen::TOOLS;
           openProcess(
             Screen::DEVICE_TEST,
             Mode::DEVICE_TEST
@@ -495,6 +536,7 @@ void handleKey(Key key) {
           ui.reference =
             hardware.estimatedSetpoint;
 
+          ui.returnScreen = Screen::MANUAL;
           ui.open(Screen::STOCK_SYNC);
         }
 
@@ -504,7 +546,7 @@ void handleKey(Key key) {
       if (direction) {
         ui.manualTarget = constrain(
           ui.manualTarget - direction * 5,
-          STOCK_MIN,
+          (int)hardware.stockMinSetpoint,
           STOCK_MAX
         );
       }
@@ -517,8 +559,6 @@ void handleKey(Key key) {
         !hardware.stockBusy
       ) {
         {
-          ui.manualConfirm = false;
-
           if (ui.manualTarget ==
               hardware.estimatedSetpoint) {
             ui.showMessage("NO CHANGE");
@@ -573,7 +613,7 @@ void handleKey(Key key) {
       if (direction) {
         ui.reference = constrain(
           ui.reference - direction,
-          STOCK_MIN,
+          (int)hardware.stockMinSetpoint,
           STOCK_MAX
         );
       }
@@ -584,14 +624,58 @@ void handleKey(Key key) {
         storage.saveSetpoint(ui.reference);
 
         ui.manualTarget = ui.reference;
+        ui.calibrationDoneMask |= (1 << 1);
 
-        ui.open(Screen::MANUAL);
+        if (ui.returnScreen == Screen::CALIBRATION) {
+          ui.open(Screen::CALIBRATION, false);
+          ui.subCursor = 2;
+          ui.calibrationStep = 2;
+        } else {
+          ui.open(Screen::MANUAL);
+        }
 
         ui.showMessage("SETPOINT CONFIRMED");
       }
 
       if (key == Key::BACK) {
-        ui.open(Screen::MANUAL);
+        if (ui.returnScreen == Screen::CALIBRATION) {
+          ui.open(Screen::CALIBRATION, false);
+          ui.subCursor = ui.calibrationStep;
+        } else {
+          ui.open(Screen::MANUAL);
+        }
+      }
+
+      break;
+    }
+
+    case Screen::STOCK_MIN: {
+      if (direction) {
+        ui.stockMinEdit = constrain(
+          ui.stockMinEdit - direction * 5,
+          STOCK_MIN,
+          STOCK_MAX_MIN_LIMIT
+        );
+      }
+
+      if (key == Key::OK) {
+        hardware.setStockMin(ui.stockMinEdit);
+        storage.saveStockMin(ui.stockMinEdit);
+
+        if (ui.manualTarget < hardware.stockMinSetpoint) {
+          ui.manualTarget = hardware.stockMinSetpoint;
+        }
+
+        ui.calibrationDoneMask |= (1 << 0);
+        ui.open(Screen::CALIBRATION, false);
+        ui.subCursor = 1;
+        ui.calibrationStep = 1;
+        ui.showMessage("STOCK MIN SAVED");
+      }
+
+      if (key == Key::BACK) {
+        ui.open(Screen::CALIBRATION, false);
+        ui.subCursor = ui.calibrationStep;
       }
 
       break;
@@ -603,12 +687,33 @@ void handleKey(Key key) {
       break;
 
     case Screen::FAN: {
-      if (key == Key::UP) {
-        hardware.setFan(0, 100);
-      }
+      if (FAN_PWM_VALIDATED) {
+        if (key == Key::UP) {
+          runtime.postRunCooling = false;
+          uint8_t next = min(100, (int)hardware.fanPercent[0] + 10);
+          hardware.setFan(0, next);
+        }
 
-      if (key == Key::DOWN) {
-        hardware.setFan(0, 0);
+        if (key == Key::DOWN) {
+          runtime.postRunCooling = false;
+          uint8_t next = max(0, (int)hardware.fanPercent[0] - 10);
+          hardware.setFan(0, next);
+        }
+
+        if (key == Key::OK) {
+          runtime.postRunCooling = false;
+          hardware.setFan(0, hardware.fanPercent[0] > 0 ? 0 : 100);
+        }
+      } else {
+        if (key == Key::UP) {
+          runtime.postRunCooling = false;
+          hardware.setFan(0, 100);
+        }
+
+        if (key == Key::DOWN) {
+          runtime.postRunCooling = false;
+          hardware.setFan(0, 0);
+        }
       }
 
       if (key == Key::BACK) {
@@ -859,16 +964,30 @@ void handleProcessKey(Key key) {
     }
 
     if (key == Key::BACK) {
-      bool calibration =
-        ui.screen == Screen::CHARACTERIZE;
+      bool fromCalibration =
+        ui.screen == Screen::CHARACTERIZE ||
+        (ui.screen == Screen::DEVICE_TEST &&
+         ui.returnScreen == Screen::CALIBRATION);
+
+      if (fromCalibration) {
+        if (ui.screen == Screen::CHARACTERIZE) {
+          if (ui.calibrationTest == 1) ui.calibrationDoneMask |= (1 << 4);
+          if (ui.calibrationTest == 2) ui.calibrationDoneMask |= (1 << 5);
+          if (ui.calibrationTest == 3) ui.calibrationDoneMask |= (1 << 6);
+        } else if (ui.screen == Screen::DEVICE_TEST) {
+          ui.calibrationDoneMask |= (1 << 7);
+        }
+      }
 
       runtime.reset();
 
-      ui.open(
-        calibration
-        ? Screen::CALIBRATION
-        : Screen::HOME
-      );
+      if (fromCalibration) {
+        ui.open(Screen::CALIBRATION, false);
+        ui.subCursor = min(7, ui.calibrationStep + 1);
+        ui.calibrationStep = ui.subCursor;
+      } else {
+        ui.open(Screen::HOME);
+      }
     }
 
     return;
@@ -900,8 +1019,10 @@ void handleProcessKey(Key key) {
   }
 
   if (key == Key::BACK) {
-    bool calibration =
-      ui.screen == Screen::CHARACTERIZE;
+    bool fromCalibration =
+      ui.screen == Screen::CHARACTERIZE ||
+      (ui.screen == Screen::DEVICE_TEST &&
+       ui.returnScreen == Screen::CALIBRATION);
 
     bool fromTools =
       ui.screen == Screen::PREHEATER ||
@@ -910,13 +1031,16 @@ void handleProcessKey(Key key) {
 
     runtime.reset();
 
-    ui.open(
-      calibration
-        ? Screen::CALIBRATION
-        : fromTools
+    if (fromCalibration) {
+      ui.open(Screen::CALIBRATION, false);
+      ui.subCursor = ui.calibrationStep;
+    } else {
+      ui.open(
+        fromTools
           ? Screen::TOOLS
           : Screen::HOME
-    );
+      );
+    }
 
     return;
   }
@@ -1061,12 +1185,17 @@ void handleCalibrationKey(Key key) {
 
       hardware.setCalibration(offset);
       storage.saveOffset(offset);
+      ui.calibrationDoneMask |= (1 << 3);
 
+      ui.open(Screen::CALIBRATION, false);
+      ui.subCursor = 4;
+      ui.calibrationStep = 4;
       ui.showMessage("CALIBRATION SAVED");
     }
 
     if (key == Key::BACK) {
       ui.open(Screen::CALIBRATION, false);
+      ui.subCursor = ui.calibrationStep;
     }
 
     return;
@@ -1076,8 +1205,9 @@ void handleCalibrationKey(Key key) {
     ui.subCursor = constrain(
       ui.subCursor + direction,
       0,
-      4
+      7
     );
+    ui.calibrationStep = ui.subCursor;
   }
 
   if (key == Key::BACK) {
@@ -1087,75 +1217,109 @@ void handleCalibrationKey(Key key) {
 
   if (key != Key::OK) return;
 
-  if (ui.subCursor == 0) {
-    ui.reference =
-      hardware.temperature.valid
-      ? constrain(
-          (int)roundf(
-            hardware.temperature.calibrated
-          ),
-          0,
-          400
-        )
-      : 25;
+  ui.calibrationStep = ui.subCursor;
 
-    ui.open(Screen::OFFSET);
+  switch (ui.subCursor) {
+    case 0:
+      ui.stockMinEdit = hardware.stockMinSetpoint;
+      ui.open(Screen::STOCK_MIN);
+      return;
 
-    return;
-  }
+    case 1:
+      ui.reference = max(
+        (int)hardware.estimatedSetpoint,
+        (int)hardware.stockMinSetpoint
+      );
+      ui.returnScreen = Screen::CALIBRATION;
+      ui.open(Screen::STOCK_SYNC);
+      return;
 
-  if (ui.subCursor == 4) {
-    char message[48];
+    case 2: {
+      char message[48];
 
-    snprintf(
-      message,
-      sizeof(message),
-      "ADC %lu mV   RAW %.1f C",
-      (unsigned long)hardware.temperature.adcMv,
-      hardware.temperature.raw
-    );
+      snprintf(
+        message,
+        sizeof(message),
+        "ADC %lu mV   RAW %.1f C",
+        (unsigned long)hardware.temperature.adcMv,
+        hardware.temperature.raw
+      );
 
-    ui.showMessage(message);
-    return;
-  }
+      if (hardware.temperature.valid) {
+        ui.calibrationDoneMask |= (1 << 2);
+      }
 
-  ui.calibrationTest = ui.subCursor;
-
-  openProcess(
-    Screen::CHARACTERIZE,
-    Mode::CHARACTERIZE
-  );
-
-  if (ui.calibrationTest == 1) {
-    strlcpy(
-      runtime.active.name,
-      "Heating rate",
-      sizeof(runtime.active.name)
-    );
-  }
-
-  if (ui.calibrationTest == 2) {
-    strlcpy(
-      runtime.active.name,
-      "Passive cooling",
-      sizeof(runtime.active.name)
-    );
-
-    if (hardware.fanPercent[0] != 0) {
-      ui.showMessage("SET FAN OFF BEFORE TEST");
+      ui.showMessage(message, 3000);
+      return;
     }
-  }
 
-  if (ui.calibrationTest == 3) {
-    strlcpy(
-      runtime.active.name,
-      "Fan cooling",
-      sizeof(runtime.active.name)
-    );
+    case 3:
+      ui.reference =
+        hardware.temperature.valid
+        ? constrain(
+            (int)roundf(
+              hardware.temperature.calibrated
+            ),
+            0,
+            400
+          )
+        : 25;
 
-    if (hardware.fanPercent[0] == 0) {
-      ui.showMessage("ENABLE FAN BEFORE TEST");
-    }
+      ui.open(Screen::OFFSET);
+      return;
+
+    case 4:
+      ui.calibrationTest = 1;
+      openProcess(
+        Screen::CHARACTERIZE,
+        Mode::CHARACTERIZE
+      );
+      strlcpy(
+        runtime.active.name,
+        "Heating rate",
+        sizeof(runtime.active.name)
+      );
+      return;
+
+    case 5:
+      runtime.postRunCooling = false;
+      hardware.setFan(0, 0);
+      ui.calibrationTest = 2;
+      openProcess(
+        Screen::CHARACTERIZE,
+        Mode::CHARACTERIZE
+      );
+      strlcpy(
+        runtime.active.name,
+        "Passive cooling",
+        sizeof(runtime.active.name)
+      );
+      ui.showMessage("FAN SET OFF - READY");
+      return;
+
+    case 6:
+      runtime.postRunCooling = false;
+      hardware.setFan(0, 100);
+      ui.calibrationTest = 3;
+      openProcess(
+        Screen::CHARACTERIZE,
+        Mode::CHARACTERIZE
+      );
+      strlcpy(
+        runtime.active.name,
+        "Fan cooling",
+        sizeof(runtime.active.name)
+      );
+      ui.showMessage("FAN SET 100% - READY");
+      return;
+
+    case 7:
+      ui.returnScreen = Screen::CALIBRATION;
+      openProcess(
+        Screen::DEVICE_TEST,
+        Mode::DEVICE_TEST
+      );
+      return;
   }
 }
 

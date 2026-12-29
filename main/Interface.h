@@ -43,14 +43,17 @@ public:
 
   int manualTarget = 100;
   int preheatTarget = 100;
+  int stockMinEdit = STOCK_DEFAULT_MIN;
 
   float reference = 25.0f;
 
   int calibrationTest = 0;
+  int calibrationStep = 0;
+  uint8_t calibrationDoneMask = 0;
+  Screen returnScreen = Screen::TOOLS;
 
   bool dirty = true;
 
-  bool manualConfirm = false;
   bool formattingConfirm = false;
   bool resetConfirm = false;
 
@@ -205,7 +208,6 @@ public:
       subCursor = 0;
     }
 
-    manualConfirm = false;
     formattingConfirm = false;
     resetConfirm = false;
     previewEditing = false;
@@ -298,8 +300,12 @@ public:
         drawStockSync(hw);
         break;
 
+      case Screen::STOCK_MIN:
+        drawStockMin(hw, storage);
+        break;
+
       case Screen::CALIBRATION:
-        drawCalibrationMenu(hw);
+        drawCalibrationMenu(hw, storage);
         break;
 
       case Screen::OFFSET:
@@ -2239,9 +2245,9 @@ private:
 
     drawValueRow(
       "Fan output",
-      hw.fanPercent[0] > 0 ? "ON" : "OFF",
+      String(hw.fanPercent[0]) + "%",
       140,
-      GREEN
+      hw.fanPercent[0] > 0 ? GREEN : MUTED
     );
 
     if (hw.stockBusy) {
@@ -2283,22 +2289,6 @@ private:
         160,
         190,
         WHITE
-      );
-
-    } else if (manualConfirm) {
-
-      centered(
-        "Confirm stock setpoint change?",
-        160,
-        169,
-        AMBER
-      );
-
-      centered(
-        "Verify result on stock display",
-        160,
-        190,
-        MUTED
       );
 
     } else if (!hw.stockKnown) {
@@ -2414,65 +2404,189 @@ private:
   }
 
   // ==========================================================
-  // Calibration menu
+  // Stock controller minimum setpoint setup
   // ==========================================================
 
-  void drawCalibrationMenu(Hardware &hw) {
+  void drawStockMin(Hardware &hw, Storage &storage) {
 
-    static const char *const items[] = {
+    drawHeader(
+      "STOCK MIN LIMIT",
+      "STEP 1 / 8",
+      AMBER
+    );
 
-      "Temperature Offset",
-      "Heating Rate",
-      "Passive Cooling",
-      "Fan Cooling",
-      "Sensor Diagnostics"
+    centered(
+      "LOWEST STOCK SETPOINT",
+      160,
+      47,
+      MUTED
+    );
+
+    drawCard(54, 66, 212, 66);
+
+    fontCentered(
+      String(stockMinEdit) + " C",
+      160,
+      108,
+      GREEN,
+      &FreeSans12pt7b
+    );
+
+    centered(
+      "Set the minimum temperature",
+      160,
+      148,
+      WHITE
+    );
+
+    centered(
+      "accepted by your stock controller.",
+      160,
+      163,
+      WHITE
+    );
+
+    centered(
+      "Prevents setpoint desync on cool.",
+      160,
+      184,
+      AMBER
+    );
+
+    drawValueRow(
+      "Saved limit",
+      String(storage.stockMin) + " C",
+      202,
+      MUTED
+    );
+
+    drawFooter(
+      tr(langIndex, TextId::HINT_UPDN_ADJ),
+      tr(langIndex, TextId::HINT_OK_SAVE),
+      tr(langIndex, TextId::HINT_BACK)
+    );
+  }
+
+  // ==========================================================
+  // Calibration menu (guided 8-step checklist)
+  // ==========================================================
+
+  void drawCalibrationMenu(Hardware &hw, Storage &storage) {
+
+    static constexpr int STEP_COUNT = 8;
+    static constexpr int VISIBLE = 5;
+
+    static const char *const items[STEP_COUNT] = {
+      "1. Stock Min Limit",
+      "2. Sync Stock Set",
+      "3. Sensor Check",
+      "4. Temp Offset",
+      "5. Heating Rate",
+      "6. Passive Cool",
+      "7. Fan Cooling",
+      "8. Step Verify"
     };
+
+    static const char *const hints[STEP_COUNT] = {
+      "Match stock controller lowest C",
+      "Enter SET shown on stock display",
+      "Check ADC mV and raw sensor C",
+      "Match external meter at 150-200 C",
+      "Record heat-up to ~260 C (CSV)",
+      "Cool from ~230 C (fan auto OFF)",
+      "Cool from ~230 C (fan auto 100%)",
+      "Run 40-80-40 C closed-loop check"
+    };
+
+    subCursor = constrain(subCursor, 0, STEP_COUNT - 1);
+
+    int first = constrain(
+      subCursor - 2,
+      0,
+      STEP_COUNT - VISIBLE
+    );
 
     drawHeader(
       tr(langIndex, TextId::CALIBRATION),
-      hw.temperature.valid ? tr(langIndex, TextId::SENSOR_OK) : tr(langIndex, TextId::FAULT),
+      String("STEP ") + String(subCursor + 1) + "/" + String(STEP_COUNT),
       hw.temperature.valid ? GREEN : RED
     );
 
-    for (int i = 0; i < 5; i++) {
+    for (int row = 0; row < VISIBLE; row++) {
+
+      int i = first + row;
+      String badge;
+
+      switch (i) {
+        case 0:
+          badge = String(hw.stockMinSetpoint) + "C";
+          break;
+        case 1:
+          badge = hw.stockKnown ? "SYNC" : "TODO";
+          break;
+        case 2:
+          badge = hw.temperature.valid ? "OK" : "ERR";
+          break;
+        case 3:
+          badge =
+            String(hw.calibrationOffset >= 0 ? "+" : "") +
+            String(hw.calibrationOffset, 1) + "C";
+          break;
+        default:
+          badge = (calibrationDoneMask & (1 << i)) ? "DONE" : "RUN";
+          break;
+      }
 
       drawRow(
         items[i],
-        33 + i * 26,
-        subCursor == i
+        31 + row * 24,
+        subCursor == i,
+        badge
       );
     }
 
     canvas->drawFastHLine(
       10,
-      165,
+      154,
       300,
       BORDER
     );
 
-    drawValueRow(
-      "Current offset",
-      String(hw.calibrationOffset, 1) + " C",
-      177,
-      GREEN
+    centered(
+      hints[subCursor],
+      160,
+      162,
+      AMBER
     );
 
-    if (subCursor == 4) {
+    if (subCursor == 2) {
+
+      String sensorInfo =
+        String(hw.temperature.adcMv) + "mV  " +
+        (isfinite(hw.temperature.raw)
+          ? String(hw.temperature.raw, 1) + "C"
+          : "--");
 
       drawValueRow(
-        "Sensor input",
-        String(hw.temperature.adcMv) + " mV",
-        195,
+        "Sensor raw",
+        sensorInfo,
+        186,
         BLUE
       );
 
     } else {
 
+      String liveInfo =
+        (hw.temperature.valid
+          ? String(hw.temperature.calibrated, 1) + "C"
+          : "FAULT") +
+        "  " + rateString(hw.temperature.rate) + "C/s";
+
       drawValueRow(
-        "Temperature rate",
-        rateString(hw.temperature.rate) + " C/s",
-        195,
-        WHITE
+        "Plate / Rate",
+        liveInfo,
+        186,
+        hw.temperature.valid ? WHITE : RED
       );
     }
 
@@ -2783,11 +2897,19 @@ private:
       MUTED
     );
 
-    drawFooter(
-      tr(langIndex, TextId::HINT_UP_ON),
-      tr(langIndex, TextId::HINT_DOWN_OFF),
-      tr(langIndex, TextId::HINT_BACK)
-    );
+    if (FAN_PWM_VALIDATED) {
+      drawFooter(
+        "UP/DN +/-10%",
+        "OK 0/100%",
+        tr(langIndex, TextId::HINT_BACK)
+      );
+    } else {
+      drawFooter(
+        tr(langIndex, TextId::HINT_UP_ON),
+        tr(langIndex, TextId::HINT_DOWN_OFF),
+        tr(langIndex, TextId::HINT_BACK)
+      );
+    }
   }
 
   // ==========================================================

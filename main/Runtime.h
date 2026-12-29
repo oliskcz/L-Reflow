@@ -41,6 +41,7 @@ public:
   // Automatic closed-loop setpoint + proportional fan control.
   bool closedLoopEnabled = true;
   int16_t commandedSetpoint = 0;
+  bool postRunCooling = false;
 
   GraphSample samples[GRAPH_CAPACITY];
 
@@ -123,6 +124,10 @@ public:
     lastUpdate = now;
     lastRecorded = 0;
     lastControl = 0;
+    lastPidUpdate = now;
+    integralBias = 0.0f;
+    fanCoolingActive = false;
+    postRunCooling = false;
     commandedSetpoint = hw.estimatedSetpoint;
     virtualTemperature = 25.0f;
 
@@ -152,18 +157,64 @@ public:
 
   void stop(Storage &storage, RunState reason, Hardware* hw = nullptr) {
     state = reason;
+    integralBias = 0.0f;
+    fanCoolingActive = false;
 
     if (hw && !simulated) {
-      if (reason == RunState::FAULT &&
-          hw->temperature.valid &&
-          hw->temperature.calibrated > 100.0f) {
+      // Turn the hotplate down to its safe minimum setpoint
+      // whenever a target-controlled session ends or faults.
+      if (hasTarget() && closedLoopEnabled) {
+        if (hw->stockBusy) {
+          // Cleanly close the active edit with ENT and chain
+          // the move down to stockMinSetpoint without losing sync.
+          hw->finishStockEarly(hw->stockMinSetpoint);
+          commandedSetpoint = hw->stockMinSetpoint;
+        } else if (hw->stockKnown &&
+                   hw->estimatedSetpoint > hw->stockMinSetpoint) {
+          if (hw->startStockMove(hw->stockMinSetpoint)) {
+            commandedSetpoint = hw->stockMinSetpoint;
+          }
+        }
+      }
+
+      // Persist the latest known setpoint once at session end.
+      if (hw->stockKnown) {
+        storage.saveSetpoint(hw->estimatedSetpoint);
+      }
+
+      // Fail-safe fan cooling:
+      // - On FAULT (sensor invalid/disconnected), run fan 100%
+      //   because the plate temperature is unknown and may be hot.
+      // - On COMPLETE/STOPPED of a target-controlled mode, keep
+      //   fan running until the plate cools below POST_RUN_COOL_C.
+      // - Observation modes (LIVE GRAPH, CHARACTERIZE) leave the
+      //   fan under user/calibration control.
+      if (reason == RunState::FAULT) {
         hw->setFan(0, 100);
-      } else {
-        hw->setFan(0, 0);
+        postRunCooling = false;
+      } else if (hasTarget()) {
+        if (hw->temperature.valid &&
+            hw->temperature.calibrated > POST_RUN_COOL_C) {
+          hw->setFan(0, 100);
+          postRunCooling = true;
+        } else {
+          hw->setFan(0, 0);
+          postRunCooling = false;
+        }
       }
     }
 
     storage.endLog(runStateName(reason));
+  }
+
+  void updatePostRun(Hardware &hw) {
+    if (!postRunCooling || running()) return;
+
+    if (hw.temperature.valid &&
+        hw.temperature.calibrated <= POST_RUN_COOL_C) {
+      hw.setFan(0, 0);
+      postRunCooling = false;
+    }
   }
 
   void reset() {
@@ -270,11 +321,13 @@ public:
     minimum = min(minimum, current);
     maximum = max(maximum, current);
 
-    maximumHeatingRate =
-      max(maximumHeatingRate, rate);
+    if (isfinite(rate)) {
+      maximumHeatingRate =
+        max(maximumHeatingRate, rate);
 
-    maximumCoolingRate =
-      min(maximumCoolingRate, rate);
+      maximumCoolingRate =
+        min(maximumCoolingRate, rate);
+    }
 
     if (
       mode == Mode::REFLOW &&
@@ -325,11 +378,14 @@ private:
   uint32_t lastUpdate = 0;
   uint32_t lastRecorded = 0;
   uint32_t lastControl = 0;
+  uint32_t lastPidUpdate = 0;
 
   float virtualTemperature = 25;
+  float integralBias = 0.0f;
+  bool fanCoolingActive = false;
 
-  // Closed-loop controller for a button-driven hotplate with
-  // thermal inertia plus proportional PWM fan cooling.
+  // Closed-loop Feedforward + PID controller for a button-driven
+  // hotplate with thermal inertia plus hysteresis PWM fan cooling.
   void runClosedLoop(uint32_t now, Hardware &hw) {
     if (!isfinite(target) || !isfinite(current)) {
       return;
@@ -348,25 +404,52 @@ private:
 
     float error = futureTarget - current;
 
+    bool heatingRamp =
+      (mode == Mode::REFLOW) && (futureTarget > target + 1.0f);
+
+    // Cooling stage: downward ramp in Reflow, or plate well above
+    // target in step/hold modes (Bake, Preheater, Device Test).
+    bool coolingStage =
+      (mode == Mode::REFLOW)
+        ? (futureTarget + 0.5f < target)
+        : (current > target + 3.0f);
+
     // --------------------------------------------------------
-    // Proportional PWM fan cooling
+    // Proportional PWM fan cooling with hysteresis
     // --------------------------------------------------------
     uint8_t profileFan = active.fan1At((uint32_t)tNow);
     uint8_t coolingFan = 0;
 
-    float overshoot = current - target;
-    bool coolingStage = futureTarget + 0.5f < target;
+    // During an upward ramp, compare against futureTarget so the
+    // fan does not fight the heater while climbing to a higher target.
+    float fanError = heatingRamp
+      ? (current - futureTarget)
+      : (current - target);
 
-    if (overshoot > FAN_ON_ERROR_C) {
-      float span = max(1.0f, FAN_FULL_ERROR_C - FAN_ON_ERROR_C);
-      float ratio = constrain((overshoot - FAN_ON_ERROR_C) / span, 0.0f, 1.0f);
-      coolingFan = (uint8_t)constrain(
-        (int)roundf(FAN_MIN_PCT + ratio * (100 - FAN_MIN_PCT)),
-        0,
-        100
-      );
-    } else if (coolingStage && overshoot > 0.5f) {
-      coolingFan = FAN_MIN_PCT;
+    if (!fanCoolingActive) {
+      if (fanError > FAN_ON_ERROR_C ||
+          (coolingStage && fanError > 0.5f)) {
+        fanCoolingActive = true;
+      }
+    } else {
+      if (fanError < FAN_OFF_ERROR_C &&
+          !(coolingStage && fanError > 0.5f)) {
+        fanCoolingActive = false;
+      }
+    }
+
+    if (fanCoolingActive) {
+      if (fanError > FAN_OFF_ERROR_C) {
+        float span = max(1.0f, FAN_FULL_ERROR_C - FAN_OFF_ERROR_C);
+        float ratio = constrain((fanError - FAN_OFF_ERROR_C) / span, 0.0f, 1.0f);
+        coolingFan = (uint8_t)constrain(
+          (int)roundf(FAN_MIN_PCT + ratio * (100 - FAN_MIN_PCT)),
+          FAN_MIN_PCT,
+          100
+        );
+      } else {
+        coolingFan = FAN_MIN_PCT;
+      }
     }
 
     uint8_t desiredFan = max(profileFan, coolingFan);
@@ -375,7 +458,37 @@ private:
     }
 
     // --------------------------------------------------------
-    // Feedforward + PD stock hotplate setpoint control
+    // Anti-windup Integral update (uses current target error)
+    // --------------------------------------------------------
+    float pidDtS = (now - lastPidUpdate) / 1000.0f;
+    lastPidUpdate = now;
+
+    if (coolingStage || fanCoolingActive) {
+      // Shed positive integral windup during cooling.
+      if (integralBias > 0.0f) {
+        integralBias = 0.0f;
+      }
+    } else if (hw.stockKnown && !hw.stockBusy && pidDtS > 0.0f && pidDtS < 5.0f) {
+      float steadyError = target - current;
+      bool atHighLimit =
+        hw.estimatedSetpoint >= STOCK_MAX && steadyError > 0.0f;
+      bool atLowLimit =
+        hw.estimatedSetpoint <= hw.stockMinSetpoint && steadyError < 0.0f;
+
+      // Conditional integration: avoid integral windup during
+      // steep open-loop-limited heating ramps.
+      if (!atHighLimit && !atLowLimit &&
+          (!heatingRamp || fabsf(steadyError) < 15.0f)) {
+        integralBias = constrain(
+          integralBias + CTRL_KI * steadyError * pidDtS,
+          -CTRL_KI_MAX_BIAS_C,
+          CTRL_KI_MAX_BIAS_C
+        );
+      }
+    }
+
+    // --------------------------------------------------------
+    // Feedforward + PID stock hotplate setpoint control
     // --------------------------------------------------------
     if (!hw.stockKnown || hw.stockBusy) {
       return;
@@ -385,32 +498,46 @@ private:
       return;
     }
 
-    // Bias setpoint relative to the lookahead target using error
-    // and rate damping so we anticipate ramps and reduce overshoot.
+    // Bias setpoint relative to the lookahead target using P, I,
+    // and rate damping so we anticipate ramps, eliminate droop,
+    // and reduce overshoot.
     float safeRate = isfinite(rate) ? rate : 0.0f;
     float desiredSetpoint =
-      futureTarget + CTRL_KP * error - CTRL_KD * safeRate;
+      futureTarget + CTRL_KP * error + integralBias - CTRL_KD * safeRate;
 
-    // During an active cooldown ramp with plate above target,
-    // drop the heater setpoint aggressively toward minimum.
-    if (coolingStage && current > target + 2.0f) {
-      desiredSetpoint = min(desiredSetpoint, (float)STOCK_MIN);
+    // Never raise the heater setpoint while active fan cooling
+    // is trying to bring the plate down.
+    if (coolingFan > 0 && desiredSetpoint > (float)hw.estimatedSetpoint) {
+      desiredSetpoint = (float)hw.estimatedSetpoint;
     }
 
+    // During an active cooldown with plate above target,
+    // drop the heater setpoint aggressively toward stock minimum.
+    if (coolingStage && current > target + 2.0f) {
+      desiredSetpoint = min(desiredSetpoint, (float)hw.stockMinSetpoint);
+    }
+
+    int16_t minSp = hw.stockMinSetpoint;
     int16_t clamped = (int16_t)constrain(
       (int)roundf(desiredSetpoint),
-      STOCK_MIN,
+      (int)minSp,
       STOCK_MAX
     );
 
     // Round to 5 C increments to reduce button presses while
-    // keeping tracking accurate.
-    clamped = (int16_t)((clamped + 2) / 5) * 5;
-    clamped = constrain(clamped, (int16_t)STOCK_MIN, (int16_t)STOCK_MAX);
+    // keeping tracking accurate (preserve exact minSp when cooling).
+    if (clamped > minSp) {
+      clamped = (int16_t)((clamped + 2) / 5) * 5;
+      clamped = constrain(clamped, minSp, (int16_t)STOCK_MAX);
+    }
 
     int delta = clamped - hw.estimatedSetpoint;
 
-    if (abs(delta) < CTRL_MIN_STEP_C) {
+    if (abs(delta) < CTRL_MIN_STEP_C && clamped != minSp) {
+      return;
+    }
+
+    if (delta == 0) {
       return;
     }
 

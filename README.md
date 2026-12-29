@@ -1,13 +1,12 @@
 # Lyrion Reflow
 
-Lyrion Reflow is an open-source hardware and software kit for DIY closed-loop PCB reflowing. It runs **Lyrion Reflow Control** on an ESP32-S3 as a mod for a hotplate or reflow oven, reading plate temperature and following solder paste profile graphs.
 Lyrion Reflow is an open-source hardware and software kit for DIY closed-loop PCB reflowing. It runs Lyrion Reflow Control on an ESP32-S3 as a mod for a hotplate or reflow oven, reading plate temperature and following solder paste profile graphs.
 
-So far it only exists as a perfboard build; a custom PCB is planned. Firmware `1.0.1` drives a 320x240 ST7789 display, serves a React web UI over Wi-Fi, logs sessions to flash, and pulses the buttons on the stock controller instead of switching mains power.
+So far it only exists as a perfboard build; a custom PCB is planned. Firmware `1.0.2` drives a 320x240 ST7789 display, serves a React web UI over Wi-Fi, logs sessions to flash, and pulses the buttons on the stock controller instead of switching mains power.
 
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 [![Hardware](https://img.shields.io/badge/hardware-ESP32--S3-orange?style=flat-square)](#hardware)
-[![Release](https://img.shields.io/badge/release-1.0.1-green?style=flat-square)](https://github.com/oliskcz/L-Reflow/releases/tag/v1.0.1)
+[![Release](https://img.shields.io/badge/release-1.0.2-green?style=flat-square)](https://github.com/oliskcz/L-Reflow/releases/tag/v1.0.2)
 
 ![BYA 1010 hotplate modded with the Lyrion Reflow ESP32-S3 prototype](assets/hotplate-mod-bench.jpg)
 
@@ -41,7 +40,7 @@ Web UI (React, served from LittleFS):
 
 ## Flash prebuilt binaries (Releases)
 
-Download the 5 files from the [latest release](https://github.com/oliskcz/L-Reflow/releases/tag/v1.0.1) and flash them over USB with `esptool`:
+Download the 5 files from the [latest release](https://github.com/oliskcz/L-Reflow/releases/tag/v1.0.2) and flash them over USB with `esptool`:
 
 ```bash
 esptool --chip esp32s3 --port COM12 --baud 921600 \
@@ -49,7 +48,7 @@ esptool --chip esp32s3 --port COM12 --baud 921600 \
   0x0 bootloader.bin \
   0x8000 partitions.bin \
   0xe000 boot_app0.bin \
-  0x10000 LRC-1.0.1.bin \
+  0x10000 LRC-1.0.2.bin \
   0x610000 littlefs.bin
 ```
 
@@ -87,7 +86,6 @@ Once flashed with `main/partitions.csv`, you can update firmware over Wi-Fi:
 
 1. In Arduino IDE run Sketch -> Export Compiled Binary and grab `main.ino.bin` (or download `LRC-<version>.bin` from Releases).
 2. Open `http://<device-ip>` and sign in as `admin` with the 8-character password shown on the device's Wi-Fi screen.
-3. Go to Firmware, pick the `.bin`, click Install firmware, and wait ~20s for reboot.
 3. Go to System -> Firmware, pick the `.bin`, click Install firmware, and wait ~20s for reboot.
 
 OTA updates the firmware only (web UI changes in `main/data/www` still need a LittleFS USB upload). Stop any active session first, and only use it on a trusted network.
