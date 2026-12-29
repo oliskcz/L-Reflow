@@ -115,6 +115,35 @@ The device includes a guided, non-softlocking 8-step checklist under `Tools -> C
 
 After calibration, tune `CTRL_LOOKAHEAD_S`, `CTRL_KP`, `CTRL_KI`, `CTRL_KD`, `FAN_ON_ERROR_C`, `FAN_OFF_ERROR_C`, and `FAN_FULL_ERROR_C` in `main/Config.h` if needed.
 
+## Heat Curve Tuning Guide
+
+Every hotplate has different thermal mass, heating power, and cooling airflow. To match the PID, filter, and factory reflow curves to your specific build:
+
+### 1. Record 4 baseline CSV logs
+
+Download each session from the web UI (`Sessions` tab):
+
+1. **Heating Rate** (`Tools -> Calibration -> 5. Heating Rate`): Start near room temperature and heat up to ~`260 °C`, wait ~30 s at peak so steady-state sensor noise can be measured, then stop.
+2. **Passive Cool** (`Tools -> Calibration -> 6. Passive Cool`): Fan automatically turns OFF. Let the plate cool naturally from ~`230–260 °C` down to `< 60 °C`.
+3. **Fan Cooling** (`Tools -> Calibration -> 7. Fan Cooling`): Fan automatically turns to 100%. Cool from ~`230 °C` down to `< 60 °C`.
+4. **Dry Reflow Test** (no PCB or solder paste): Run `Stock Sync` on the Home screen, start a low-temp profile (e.g. `ChipQuik TS391LT50`), and let it complete. Verify the footer says `AUTO LOOP` and watch how closely `measured_c` follows `target_c` and whether `fan1_pct` reaches `100%` during cooling.
+
+### 2. Analyze the curves (choose Option A or Option B)
+
+- **Option A — Run the included Python script** (zero extra packages, Python 3.8+):
+
+  ```bash
+  python tools/tune_thermal.py lyrion-3.csv lyrion-4.csv lyrion-6.csv lyrion-8.csv
+  ```
+
+  The script auto-detects each log's role from its header, computes peak heating rate, steady-state noise, Newton cooling fits ($T_{\text{amb}}$, $\tau$, RMSE), passive vs. active speedup, per-stage reflow RMSE/fan duty, and prints ready-to-paste `main/Config.h` values plus realistic cooling durations for `main/Profiles.h`.
+
+- **Option B — Hand the CSVs to an AI assistant**: Upload all 4 CSV files along with `main/Config.h`, `main/Hardware.h`, and `main/Profiles.h`, and ask it to analyze the heating/cooling limits, noise level, and reflow tracking errors and propose adjusted values.
+
+### 3. Re-test after editing
+
+Apply the updated constants in `main/Config.h` (and profile cooling segments in `main/Profiles.h`), re-flash firmware, and run one more dry reflow test to confirm tight peak tracking and full cooling performance before placing a real PCB on the plate.
+
 ## Notes and troubleshooting
 
 - Safety: Lyrion Reflow Control does not cut mains power. The stock hotplate or oven controller remains responsible for regulation and thermal protection.

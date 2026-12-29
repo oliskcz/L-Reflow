@@ -35,6 +35,7 @@ enum class TextId : uint8_t {
   BRIGHTNESS,
   FOOTER_HINTS,
   LANGUAGE,
+  POST_RUN_FAN,
   DEVICE_INFO,
   UPDATE_FIRMWARE,
   FIRMWARE,
@@ -192,6 +193,10 @@ inline const char* tr(uint8_t lang, TextId id) {
     }
     case TextId::LANGUAGE: {
       static const char* const s[] = { "Language", "Idioma", "Язык", "语言", "Jazyk" };
+      return s[l];
+    }
+    case TextId::POST_RUN_FAN: {
+      static const char* const s[] = { "Post-Run Fan", "Vent. final", "Вент. после", "回流后风扇", "Vent. po" };
       return s[l];
     }
     case TextId::DEVICE_INFO: {

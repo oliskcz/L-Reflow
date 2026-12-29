@@ -78,6 +78,8 @@ void setup() {
 
   ui.setTheme(storage.themeIndex);
   ui.showHints = storage.showHints;
+  ui.postRunCoolTo60 = storage.postRunCoolTo60;
+  runtime.postRunCoolEnabled = storage.postRunCoolTo60;
   displayReady = ui.begin();
   ui.setBrightness(storage.brightness);
   ui.setLang(storage.langIndex);
@@ -433,10 +435,13 @@ void handleKey(Key key) {
           break;
 
         case 2:
-          ui.manualTarget =
-            hardware.estimatedSetpoint;
+          ui.reference = max(
+            (int)hardware.estimatedSetpoint,
+            (int)hardware.stockMinSetpoint
+          );
 
-          ui.open(Screen::MANUAL);
+          ui.returnScreen = Screen::HOME;
+          ui.open(Screen::STOCK_SYNC);
           break;
 
         case 3:
@@ -460,7 +465,7 @@ void handleKey(Key key) {
 
     case Screen::TOOLS: {
       if (direction) {
-        ui.subCursor = (ui.subCursor + direction + 6) % 6;
+        ui.subCursor = (ui.subCursor + direction + 7) % 7;
       }
 
       if (key == Key::BACK) {
@@ -472,13 +477,20 @@ void handleKey(Key key) {
 
       switch (ui.subCursor) {
         case 0:
+          ui.manualTarget =
+            hardware.estimatedSetpoint;
+
+          ui.open(Screen::MANUAL);
+          break;
+
+        case 1:
           openProcess(
             Screen::PREHEATER,
             Mode::PREHEATER
           );
           break;
 
-        case 1:
+        case 2:
           ui.returnScreen = Screen::TOOLS;
           openProcess(
             Screen::DEVICE_TEST,
@@ -486,7 +498,7 @@ void handleKey(Key key) {
           );
           break;
 
-        case 2:
+        case 3:
           openProcess(
             Screen::SIMULATION,
             Mode::REFLOW,
@@ -494,15 +506,15 @@ void handleKey(Key key) {
           );
           break;
 
-        case 3:
+        case 4:
           ui.open(Screen::FAN);
           break;
 
-        case 4:
+        case 5:
           ui.open(Screen::CALIBRATION);
           break;
 
-        case 5:
+        case 6:
           ui.open(Screen::HISTORY);
           break;
       }
@@ -547,7 +559,7 @@ void handleKey(Key key) {
 
     case Screen::MANUAL: {
       if (key == Key::BACK) {
-        ui.open(Screen::HOME);
+        ui.open(Screen::TOOLS);
         break;
       }
 
@@ -650,6 +662,8 @@ void handleKey(Key key) {
           ui.open(Screen::CALIBRATION, false);
           ui.subCursor = 2;
           ui.calibrationStep = 2;
+        } else if (ui.returnScreen == Screen::HOME) {
+          ui.open(Screen::HOME);
         } else {
           ui.open(Screen::MANUAL);
         }
@@ -661,6 +675,8 @@ void handleKey(Key key) {
         if (ui.returnScreen == Screen::CALIBRATION) {
           ui.open(Screen::CALIBRATION, false);
           ui.subCursor = ui.calibrationStep;
+        } else if (ui.returnScreen == Screen::HOME) {
+          ui.open(Screen::HOME);
         } else {
           ui.open(Screen::MANUAL);
         }
@@ -881,6 +897,8 @@ bool shiftPreviewProfile(int direction) {
   for (int i = 0; i < runtime.active.count; i++) {
     runtime.active.points[i].tempC += delta;
   }
+
+  runtime.hasOriginalProfile = true;
 
   return true;
 }
@@ -1392,7 +1410,7 @@ void handleSettingsKey(Key key) {
   }
 
   if (key == Key::DOWN) {
-    ui.subCursor = min(7, ui.subCursor + 1);
+    ui.subCursor = min(8, ui.subCursor + 1);
   }
 
   if (key == Key::BACK) {
@@ -1435,20 +1453,30 @@ void handleSettingsKey(Key key) {
       break;
     }
 
-    case 4:
+    case 4: {
+      bool next = !ui.postRunCoolTo60;
+      ui.postRunCoolTo60 = next;
+      runtime.postRunCoolEnabled = next;
+      storage.setPostRunCoolTo60(next);
+      ui.dirty = true;
+      ui.showMessage(next ? "FAN: COOL TO <60C" : "FAN: STOP AFTER RUN");
+      break;
+    }
+
+    case 5:
       ui.open(Screen::DEVICE_INFO);
       break;
 
-    case 5:
+    case 6:
       hardware.stockRelease();
       ui.open(Screen::FIRMWARE);
       break;
 
-    case 6:
+    case 7:
       ui.formattingConfirm = true;
       break;
 
-    case 7:
+    case 8:
       ui.resetConfirm = true;
       break;
   }

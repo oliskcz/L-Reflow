@@ -524,6 +524,24 @@ h2 {
   cursor: not-allowed;
 }
 
+.graph-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.graph-zoom-btn {
+  padding: 2px 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  min-width: 26px;
+}
+
+.graph-zoom-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 .graph-tooltip {
   position: absolute;
   top: 10px;

@@ -39,6 +39,7 @@ public:
   bool showHints = true;
   uint8_t brightness = 100;
   uint8_t langIndex = 0;
+  bool postRunCoolTo60 = true;
 
   uint32_t sequence = 0;
 
@@ -76,6 +77,7 @@ public:
     showHints = prefs.getBool("hints", true);
     brightness = constrain((int)prefs.getUChar("bright", 100), 25, 100);
     langIndex = prefs.getUChar("lang", 0) % 5;
+    postRunCoolTo60 = prefs.getBool("postCool", true);
 
     sequence = prefs.getUInt("logSeq", 0);
 
@@ -154,6 +156,11 @@ public:
   void setLang(uint8_t index) {
     langIndex = index % 5;
     prefs.putUChar("lang", langIndex);
+  }
+
+  void setPostRunCoolTo60(bool enabled) {
+    postRunCoolTo60 = enabled;
+    prefs.putBool("postCool", enabled);
   }
 
   bool saveProfiles(const ProfileManager &profiles) {

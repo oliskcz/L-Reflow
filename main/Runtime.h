@@ -18,6 +18,8 @@ public:
   RunState state = RunState::IDLE;
 
   Profile active;
+  Profile originalProfile;
+  bool hasOriginalProfile = false;
 
   bool simulated = false;
 
@@ -40,6 +42,7 @@ public:
 
   // Automatic closed-loop setpoint + proportional fan control.
   bool closedLoopEnabled = true;
+  bool postRunCoolEnabled = true;
   int16_t commandedSetpoint = 0;
   bool postRunCooling = false;
 
@@ -57,6 +60,8 @@ public:
     if (running()) return;
 
     active = profile;
+    originalProfile = profile;
+    hasOriginalProfile = false;
 
     mode = selected;
     simulated = simulation;
@@ -120,6 +125,7 @@ public:
     resetMeasurements();
 
     state = RunState::RUNNING;
+    hasOriginalProfile = false;
 
     lastUpdate = now;
     lastRecorded = 0;
@@ -193,7 +199,8 @@ public:
         hw->setFan(0, 100);
         postRunCooling = false;
       } else if (hasTarget()) {
-        if (hw->temperature.valid &&
+        if (postRunCoolEnabled &&
+            hw->temperature.valid &&
             hw->temperature.calibrated > POST_RUN_COOL_C) {
           hw->setFan(0, 100);
           postRunCooling = true;
@@ -222,6 +229,7 @@ public:
 
     state = RunState::IDLE;
     simulated = false;
+    hasOriginalProfile = false;
 
     resetMeasurements();
   }
@@ -454,7 +462,10 @@ private:
     }
 
     uint8_t desiredFan = max(profileFan, coolingFan);
-    if (desiredFan != hw.fanPercent[0]) {
+    int fanDiff = abs((int)desiredFan - (int)hw.fanPercent[0]);
+    if (desiredFan != hw.fanPercent[0] &&
+        (desiredFan == 0 || desiredFan == 100 || hw.fanPercent[0] == 0 ||
+         fanDiff >= FAN_DEADBAND_PCT)) {
       hw.setFan(0, desiredFan);
     }
 

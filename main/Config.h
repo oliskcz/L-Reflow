@@ -3,7 +3,7 @@
 #include <Arduino.h>
 #include <math.h>
 
-#define LYRION_VERSION "1.0.5"
+#define LYRION_VERSION "1.1.0"
 #define LYRION_DEVICE  "Lyrion S3"
 
 // ============================================================
@@ -78,18 +78,21 @@ constexpr int16_t CTRL_MAX_STEP_C = 40;
 
 // Feedforward lookahead along the profile curve (seconds) for
 // ramping modes (Reflow) and PID gains mapped to setpoint bias.
-constexpr float CTRL_LOOKAHEAD_S = 12.0f;
-constexpr float CTRL_KP = 1.6f;
-constexpr float CTRL_KI = 0.035f;
+// Tuned from lyrion-3/4/6/8/9 logs: slightly stronger KP/KI
+// eliminates the consistent -3 C peak droop seen at 165 C.
+constexpr float CTRL_LOOKAHEAD_S = 10.0f;
+constexpr float CTRL_KP = 2.2f;
+constexpr float CTRL_KI = 0.055f;
 constexpr float CTRL_KI_MAX_BIAS_C = 30.0f;
 constexpr float CTRL_KD = 3.0f;
 
 // Proportional PWM fan cooling thresholds with hysteresis
 // and kick-start pulse for reliable DC fan startup.
-constexpr float FAN_ON_ERROR_C = 3.0f;
-constexpr float FAN_OFF_ERROR_C = 1.5f;
-constexpr float FAN_FULL_ERROR_C = 18.0f;
-constexpr uint8_t FAN_MIN_PCT = 25;
+constexpr float FAN_ON_ERROR_C = 2.0f;
+constexpr float FAN_OFF_ERROR_C = 1.0f;
+constexpr float FAN_FULL_ERROR_C = 8.0f;
+constexpr uint8_t FAN_MIN_PCT = 40;
+constexpr uint8_t FAN_DEADBAND_PCT = 8;
 constexpr uint32_t FAN_KICKSTART_MS = 200;
 
 // Keep fan running after COMPLETE/STOPPED until plate cools

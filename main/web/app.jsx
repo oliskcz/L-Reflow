@@ -407,16 +407,21 @@ function Graph({
   onDragStart = null,
   onAddPoint = null,
   onRemovePoint = null,
-  canAddPoint = false
+  canAddPoint = false,
+  showDots = true,
+  zoomable = false
 }) {
   const [hoverTime, setHoverTime] = useState(null);
   const [hoverPointIndex, setHoverPointIndex] = useState(null);
   const [dragIndex, setDragIndex] = useState(null);
   const [dragPeakTemp, setDragPeakTemp] = useState(null);
   const [dragPeakTime, setDragPeakTime] = useState(null);
+  const [viewWindow, setViewWindow] = useState(null);
+  const [panning, setPanning] = useState(false);
   const svgRef = useRef(null);
   const uid = useRef(`g-${Math.random().toString(36).slice(2, 8)}`);
   const pointerDownPos = useRef(null);
+  const panStartRef = useRef(null);
   const didDrag = useRef(false);
 
   const width = 880;
@@ -440,14 +445,44 @@ function Graph({
   const maxTime = dragPeakTime !== null ? Math.max(dragPeakTime, computedMaxTime) : computedMaxTime;
   const maxTemp = dragPeakTemp !== null ? Math.max(dragPeakTemp, computedMaxTemp) : computedMaxTemp;
 
-  const x = t => left + (t / maxTime) * plotW;
+  const minSpan = Math.min(maxTime, 5);
+  const domainStart = zoomable && viewWindow ? Math.max(0, Math.min(maxTime - minSpan, viewWindow.start)) : 0;
+  const domainEnd = zoomable && viewWindow ? Math.max(domainStart + minSpan, Math.min(maxTime, viewWindow.end)) : maxTime;
+  const domainSpan = Math.max(1, domainEnd - domainStart);
+  const isZoomed = zoomable && viewWindow !== null && domainSpan < maxTime - 0.5;
+
+  const x = t => left + ((t - domainStart) / domainSpan) * plotW;
   const y = v => top + plotH - (v / maxTemp) * plotH;
+
+  function clampWindow(start, end) {
+    let span = Math.max(minSpan, Math.min(maxTime, end - start));
+    if (span >= maxTime - 0.5) return null;
+    let s = start;
+    if (s < 0) s = 0;
+    if (s + span > maxTime) s = maxTime - span;
+    return { start: s, end: s + span };
+  }
+
+  function zoomAt(factor, anchorTime) {
+    if (!zoomable || maxTime <= minSpan) return;
+    const curStart = viewWindow ? domainStart : 0;
+    const curEnd = viewWindow ? domainEnd : maxTime;
+    const curSpan = curEnd - curStart;
+    const nextSpan = Math.max(minSpan, Math.min(maxTime, curSpan * factor));
+    if (nextSpan >= maxTime - 0.5) {
+      setViewWindow(null);
+      return;
+    }
+    const ratio = curSpan > 0 ? Math.max(0, Math.min(1, (anchorTime - curStart) / curSpan)) : 0.5;
+    const nextStart = anchorTime - ratio * nextSpan;
+    setViewWindow(clampWindow(nextStart, nextStart + nextSpan));
+  }
 
   function clientToSvg(clientX, clientY) {
     const rect = svgRef.current.getBoundingClientRect();
     const sx = ((clientX - rect.left) / rect.width) * width;
     const sy = ((clientY - rect.top) / rect.height) * height;
-    const t = ((sx - left) / plotW) * maxTime;
+    const t = domainStart + ((sx - left) / plotW) * domainSpan;
     const temp = ((top + plotH - sy) / plotH) * maxTemp;
     return { sx, sy, t, temp };
   }
@@ -486,12 +521,28 @@ function Graph({
     : "";
 
   useEffect(() => {
-    if (dragIndex !== null) {
+    if (dragIndex !== null || panning) {
       document.body.classList.add("is-dragging");
       return () => document.body.classList.remove("is-dragging");
     }
     return undefined;
-  }, [dragIndex]);
+  }, [dragIndex, panning]);
+
+  // Attach non-passive wheel handler so zooming the graph doesn't scroll the page.
+  useEffect(() => {
+    if (!zoomable || !svgRef.current) return undefined;
+    const el = svgRef.current;
+    const onWheel = event => {
+      if (!all.length) return;
+      event.preventDefault();
+      const { sx, t } = clientToSvg(event.clientX, event.clientY);
+      if (sx < left || sx > width - right) return;
+      const factor = event.deltaY < 0 ? 0.78 : 1.28;
+      zoomAt(factor, Math.max(0, Math.min(maxTime, t)));
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  });
 
   function handlePointerDown(event) {
     if (event.button !== 0 && event.pointerType === "mouse") return;
@@ -511,11 +562,30 @@ function Graph({
       setDragPeakTime(computedMaxTime);
       setHoverPointIndex(hit);
       setHoverTime(points[hit][0]);
+      return;
+    }
+
+    if (isZoomed && sx >= left && sx <= width - right && sy >= top && sy <= top + plotH) {
+      event.preventDefault();
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+      panStartRef.current = { clientX: event.clientX, start: domainStart, end: domainEnd };
+      setPanning(true);
     }
   }
 
   function handlePointerMove(event) {
     if (!svgRef.current || !all.length) return;
+
+    if (panning && panStartRef.current) {
+      const rect = svgRef.current.getBoundingClientRect();
+      const dxPx = event.clientX - panStartRef.current.clientX;
+      const dxSvg = (dxPx / rect.width) * width;
+      const dt = (dxSvg / plotW) * (panStartRef.current.end - panStartRef.current.start);
+      didDrag.current = true;
+      setViewWindow(clampWindow(panStartRef.current.start - dt, panStartRef.current.end - dt));
+      return;
+    }
+
     const { sx, sy, t, temp } = clientToSvg(event.clientX, event.clientY);
 
     if (dragIndex !== null && onPointDrag) {
@@ -549,10 +619,17 @@ function Graph({
     setHoverPointIndex(nearest);
 
     const clamped = Math.max(left, Math.min(width - right, sx));
-    setHoverTime(((clamped - left) / plotW) * maxTime);
+    setHoverTime(domainStart + ((clamped - left) / plotW) * domainSpan);
   }
 
   function handlePointerUp(event) {
+    if (panning) {
+      setPanning(false);
+      panStartRef.current = null;
+      pointerDownPos.current = null;
+      return;
+    }
+
     if (dragIndex !== null) {
       setDragIndex(null);
       setDragPeakTemp(null);
@@ -601,7 +678,7 @@ function Graph({
     yTicks.push(v);
   }
 
-  const xTicks = Array.from({ length: 7 }, (_, i) => (maxTime * i) / 6);
+  const xTicks = Array.from({ length: 7 }, (_, i) => domainStart + (domainSpan * i) / 6);
 
   const stageBands = stages
     ? [
@@ -609,15 +686,23 @@ function Graph({
         { name: "Soak", from: stages.preheatEnd, to: stages.soakEnd, fill: "rgba(179,152,250,0.05)" },
         { name: "Reflow", from: stages.soakEnd, to: stages.reflowEnd, fill: "rgba(245,176,65,0.055)" },
         { name: "Cool", from: stages.reflowEnd, to: maxTime, fill: "rgba(77,224,148,0.035)" }
-      ].filter(b => Number.isFinite(b.from) && Number.isFinite(b.to) && b.to > b.from && b.from < maxTime)
+      ].filter(b => Number.isFinite(b.from) && Number.isFinite(b.to) && b.to > Math.max(b.from, domainStart) && b.from < domainEnd)
     : [];
 
   const hoverTarget = hoverTime !== null ? interpolateSeries(validPoints, hoverTime, stepped) : null;
   const hoverActual = hoverTime !== null ? interpolateSeries(validActual, hoverTime, false) : null;
 
+  const renderDots = showDots && (validPoints.length <= 40 || Boolean(onPointDrag));
+
   const graphClasses = [
     "graph",
-    dragIndex !== null ? "dragging" : hoverPointIndex !== null ? "over-point" : onAddPoint && canAddPoint ? "editable" : ""
+    dragIndex !== null || panning
+      ? "dragging"
+      : hoverPointIndex !== null || isZoomed
+        ? "over-point"
+        : onAddPoint && canAddPoint
+          ? "editable"
+          : ""
   ]
     .filter(Boolean)
     .join(" ");
@@ -645,6 +730,39 @@ function Graph({
             </span>
           )}
         </div>
+        {zoomable && all.length > 0 && (
+          <div className="graph-zoom">
+            <span className="dim" style={{ fontSize: 11 }}>
+              {isZoomed ? `${formatDuration(domainStart)} – ${formatDuration(domainEnd)}` : "Scroll to zoom"}
+            </span>
+            <button
+              type="button"
+              className="ghost graph-zoom-btn"
+              onClick={() => zoomAt(0.7, domainStart + domainSpan / 2)}
+              title="Zoom in"
+            >
+              +
+            </button>
+            <button
+              type="button"
+              className="ghost graph-zoom-btn"
+              onClick={() => zoomAt(1.4, domainStart + domainSpan / 2)}
+              disabled={!isZoomed}
+              title="Zoom out"
+            >
+              −
+            </button>
+            {isZoomed && (
+              <button
+                type="button"
+                className="ghost graph-zoom-btn"
+                onClick={() => setViewWindow(null)}
+              >
+                Reset
+              </button>
+            )}
+          </div>
+        )}
         {!all.length && <span className="dim" style={{ fontSize: 12 }}>Waiting for samples</span>}
       </div>
 
@@ -658,9 +776,12 @@ function Graph({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
+        onDoubleClick={() => {
+          if (zoomable && isZoomed) setViewWindow(null);
+        }}
         onContextMenu={handleContextMenu}
         onPointerLeave={() => {
-          if (dragIndex === null) {
+          if (dragIndex === null && !panning) {
             setHoverTime(null);
             setHoverPointIndex(null);
           }
@@ -679,13 +800,13 @@ function Graph({
             <stop offset="100%" stopColor="#4de094" stopOpacity="0" />
           </linearGradient>
           <clipPath id={`${uid.current}-clip`}>
-            <rect x={left - 6} y={top - 6} width={plotW + 12} height={plotH + 12} />
+            <rect x={zoomable ? left : left - 6} y={top - 6} width={zoomable ? plotW : plotW + 12} height={plotH + 12} />
           </clipPath>
         </defs>
 
         {stageBands.map(band => {
-          const x1 = x(Math.max(0, band.from));
-          const x2 = x(Math.min(maxTime, band.to));
+          const x1 = x(Math.max(domainStart, band.from));
+          const x2 = x(Math.min(domainEnd, band.to));
           const bw = x2 - x1;
           return (
             <g key={band.name}>
@@ -801,7 +922,7 @@ function Graph({
             <circle cx={x(hoverTime)} cy={y(hoverActual)} r="3.5" fill="#4de094" />
           )}
 
-          {validPoints.map(([t, v], i) => {
+          {renderDots && validPoints.map(([t, v], i) => {
             const active = dragIndex === i || hoverPointIndex === i;
             return (
               <circle
@@ -1793,8 +1914,11 @@ function Sessions({ t = k => k }) {
                 </div>
               </div>
               <Graph
+                key={selectedId}
                 actual={preview.actual}
                 points={preview.target}
+                showDots={false}
+                zoomable
                 ariaLabel={`Session ${selectedId} temperature log`}
               />
             </>

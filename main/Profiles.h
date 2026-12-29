@@ -1189,7 +1189,7 @@ private:
   // Leaded solder
   // Liquidus: 183 C
   // Peak:     235 C
-  // Duration: 770 seconds (tuned to measured heat/active-cool rates)
+  // Duration: 1040 seconds (exponential cool tail tuned to fan tau)
   // ==========================================================
 
   void addSn63Pb37() {
@@ -1231,7 +1231,8 @@ private:
     p->addPoint(260,   230,      0,    0);
 
     p->addPoint(380,   183,      0,    0);
-    p->addPoint(770,    60,      0,    0);
+    p->addPoint(580,   115,      0,    0);
+    p->addPoint(1040,   60,      0,    0);
 
     commitFactoryProfile(p);
   }
@@ -1244,7 +1245,7 @@ private:
   // Lead-free solder
   // Liquidus: 217 C
   // Peak:     249 C
-  // Duration: 860 seconds (tuned to measured heat/active-cool rates)
+  // Duration: 1100 seconds (exponential cool tail tuned to fan tau)
   // ==========================================================
 
   void addSAC305() {
@@ -1282,7 +1283,9 @@ private:
 
     p->addPoint(370,   217,      0,    0);
 
-    p->addPoint(860,    60,      0,    0);
+    p->addPoint(620,   120,      0,    0);
+
+    p->addPoint(1100,   60,      0,    0);
 
     commitFactoryProfile(p);
   }
@@ -1295,7 +1298,7 @@ private:
   // Low temperature solder
   // Liquidus: 138 C
   // Peak:     165 C
-  // Duration: 640 seconds (tuned to measured active-cool rate)
+  // Duration: 850 seconds (exponential cool tail tuned to fan tau)
   // ==========================================================
 
   void addSn42Bi58() {
@@ -1333,7 +1336,9 @@ private:
 
     p->addPoint(320,   138,      0,    0);
 
-    p->addPoint(640,    60,      0,    0);
+    p->addPoint(510,    95,      0,    0);
+
+    p->addPoint(850,    60,      0,    0);
 
     commitFactoryProfile(p);
   }
@@ -1347,7 +1352,7 @@ private:
   // Alloy:    Sn42/Bi57.6/Ag0.4
   // Liquidus: 138 C
   // Peak:     165 C (10 s hold, ~120 s TAL)
-  // Duration: 650 seconds (tuned to measured active-cool rate)
+  // Duration: 860 seconds (exponential cool tail tuned to fan tau)
   // ==========================================================
 
   void addChipQuikTS391LT50() {
@@ -1387,7 +1392,9 @@ private:
 
     p->addPoint(330,   138,      0,    0);
 
-    p->addPoint(650,    60,      0,    0);
+    p->addPoint(520,    95,      0,    0);
+
+    p->addPoint(860,    60,      0,    0);
 
     commitFactoryProfile(p);
   }

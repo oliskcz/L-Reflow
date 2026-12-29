@@ -70,6 +70,7 @@ public:
   bool showHints = true;
   uint8_t brightness = 100;
   uint8_t langIndex = 0;
+  bool postRunCoolTo60 = true;
 
   String setupPassword;
 
@@ -1059,7 +1060,7 @@ private:
     const char *const labels[] = {
       tr(langIndex, TextId::REFLOW),
       tr(langIndex, TextId::BAKE),
-      tr(langIndex, TextId::MANUAL),
+      tr(langIndex, TextId::STOCK_SYNC),
       tr(langIndex, TextId::LIVE_GRAPH),
       tr(langIndex, TextId::TOOLS),
       tr(langIndex, TextId::SYSTEM)
@@ -1156,8 +1157,10 @@ private:
 
       String value;
 
-      if (row == 2 && !hw.stockKnown) {
-        value = "! SYNC";
+      if (row == 2) {
+        value = hw.stockKnown
+          ? String(hw.estimatedSetpoint) + " C"
+          : "! SYNC";
       }
 
       if (row == 5 && connected) {
@@ -1182,6 +1185,7 @@ private:
   void drawTools(Hardware &hw) {
 
     const char *const labels[] = {
+      tr(langIndex, TextId::MANUAL),
       tr(langIndex, TextId::PREHEATER),
       tr(langIndex, TextId::DEVICE_TEST),
       tr(langIndex, TextId::SIMULATION),
@@ -1192,15 +1196,17 @@ private:
 
     drawHeader(tr(langIndex, TextId::TOOLS), "", GREEN);
 
-    int sel = constrain(subCursor, 0, 5);
+    int sel = constrain(subCursor, 0, 6);
 
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 7; i++) {
 
       String value;
 
-      if (i == 2) {
-        value = "SIM";
+      if (i == 0 && !hw.stockKnown) {
+        value = "! SYNC";
       } else if (i == 3) {
+        value = "SIM";
+      } else if (i == 4) {
         value = hw.fanPercent[0] > 0
           ? String("* ") + tr(langIndex, TextId::ON)
           : String(tr(langIndex, TextId::OFF));
@@ -1208,7 +1214,7 @@ private:
 
       drawRow(
         labels[i],
-        34 + i * 28,
+        29 + i * 26,
         sel == i,
         value
       );
@@ -1414,6 +1420,18 @@ private:
       }
     }
 
+    if (
+      rt.state == RunState::PREVIEW &&
+      rt.hasOriginalProfile
+    ) {
+      for (int i = 0; i < rt.originalProfile.count; i++) {
+        float point = rt.originalProfile.points[i].tempC;
+        if (isfinite(point)) {
+          peak = max(peak, point);
+        }
+      }
+    }
+
     float top = ceilf(
       (peak + 25.0f) / 25.0f
     ) * 25.0f;
@@ -1529,6 +1547,44 @@ private:
             graphX(seconds, start, end),
             DIM
           );
+        }
+      }
+    }
+
+    // Original unshifted profile reference (shown in preview while adjusting temp)
+
+    if (
+      rt.state == RunState::PREVIEW &&
+      rt.hasTarget() &&
+      rt.hasOriginalProfile &&
+      rt.originalProfile.count >= 2
+    ) {
+
+      for (int i = 1; i < rt.originalProfile.count; i++) {
+
+        const ProfilePoint &a =
+          rt.originalProfile.points[i - 1];
+
+        const ProfilePoint &b =
+          rt.originalProfile.points[i];
+
+        float timeA =
+          a.timeS * rt.timeScale / 100.0f;
+
+        float timeB =
+          b.timeS * rt.timeScale / 100.0f;
+
+        int x1 = graphX(timeA, start, end);
+        int x2 = graphX(timeB, start, end);
+
+        int y1 = graphY(a.tempC, top);
+        int y2 = graphY(b.tempC, top);
+
+        if (rt.mode == Mode::REFLOW) {
+          canvas->drawLine(x1, y1, x2, y2, GREEN);
+        } else {
+          canvas->drawLine(x1, y1, x2, y1, GREEN);
+          canvas->drawLine(x2, y1, x2, y2, GREEN);
         }
       }
     }
@@ -3135,23 +3191,25 @@ private:
       tr(langIndex, TextId::BRIGHTNESS),
       tr(langIndex, TextId::FOOTER_HINTS),
       tr(langIndex, TextId::LANGUAGE),
+      tr(langIndex, TextId::POST_RUN_FAN),
       tr(langIndex, TextId::DEVICE_INFO),
       tr(langIndex, TextId::UPDATE_FIRMWARE),
       tr(langIndex, TextId::INIT_STORAGE),
       tr(langIndex, TextId::RESET_CALIBRATION)
     };
 
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < 9; i++) {
 
       String value;
       if (i == 0) value = themeName(themeIndex);
       else if (i == 1) value = String(brightness) + "%";
       else if (i == 2) value = showHints ? tr(langIndex, TextId::ON) : tr(langIndex, TextId::OFF);
       else if (i == 3) value = langCode(langIndex);
+      else if (i == 4) value = postRunCoolTo60 ? "<60C" : tr(langIndex, TextId::OFF);
 
       drawRow(
         items[i],
-        27 + i * 21,
+        26 + i * 20,
         subCursor == i,
         value
       );
@@ -3239,7 +3297,7 @@ private:
 
       drawFooter(
         tr(langIndex, TextId::HINT_NAV),
-        (subCursor == 0 || subCursor == 1 || subCursor == 2 || subCursor == 3)
+        (subCursor <= 4)
           ? tr(langIndex, TextId::HINT_CYCLE)
           : tr(langIndex, TextId::HINT_SELECT),
         tr(langIndex, TextId::HINT_BACK)
