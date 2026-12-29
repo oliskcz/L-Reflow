@@ -220,8 +220,11 @@ public:
     if (!isfinite(temperature.filtered)) {
       temperature.filtered = raw;
     } else {
-      temperature.filtered += FILTER_ALPHA *
-        (raw - temperature.filtered);
+      // Slew-clamp single-tick raw delta to +/-6 C (24 C/s at 250 ms)
+      // so isolated EMI/mains-switching ADC glitches cannot yank the
+      // filtered reading or trigger false fan cutoffs.
+      float delta = constrain(raw - temperature.filtered, -6.0f, 6.0f);
+      temperature.filtered += FILTER_ALPHA * delta;
     }
 
     temperature.calibrated =

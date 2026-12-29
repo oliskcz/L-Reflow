@@ -173,6 +173,40 @@ def time_between(rows, hi, lo):
     return t2 - t1
 
 
+def detect_cool_reheat_spikes(cool_rows):
+    """Detect unintended heater re-firing bursts during COOL stage."""
+    spikes = []
+    i = 0
+    n = len(cool_rows)
+    while i < n:
+        rate = cool_rows[i]["rate"]
+        if math.isfinite(rate) and rate > 0.30:
+            t0 = cool_rows[i]["t"]
+            m_min = min(cool_rows[k]["meas"] for k in range(max(0, i - 5), i + 1))
+            m_max = cool_rows[i]["meas"]
+            j = i
+            while j < n and (
+                (math.isfinite(cool_rows[j]["rate"]) and cool_rows[j]["rate"] > 0.05)
+                or cool_rows[j]["meas"] >= m_max - 0.5
+            ):
+                if cool_rows[j]["meas"] > m_max:
+                    m_max = cool_rows[j]["meas"]
+                j += 1
+            if m_max - m_min >= 3.0:
+                spikes.append({
+                    "t0": t0,
+                    "t1": cool_rows[min(j, n - 1)]["t"],
+                    "m_min": m_min,
+                    "m_max": m_max,
+                    "delta": m_max - m_min,
+                    "targ": cool_rows[i]["targ"],
+                })
+            i = max(j, i + 1)
+        else:
+            i += 1
+    return spikes
+
+
 def analyze_heating(path, meta, rows):
     print(f"\n=== HEATING RATE: {os.path.basename(path)} ===")
     print(f"Firmware: {meta.get('firmware', '?')} | Samples: {len(rows)} | Duration: {rows[-1]['t']:.1f} s")
@@ -184,7 +218,7 @@ def analyze_heating(path, meta, rows):
     if s5:
         print(f"Peak  5s sustained heating rate: {s5[0]:+.3f} C/s (@ t={s5[1]:.1f}s, {s5[2]:.1f}->{s5[3]:.1f} C)")
 
-    # Estimate steady-state tail noise (last 10% where temp changed < 3 C)
+    # Estimate steady-state tail noise (last 15% where temp changed < 6 C)
     tail_start = rows[-1]["t"] * 0.85
     tail = [r for r in rows if r["t"] >= tail_start]
     raw_std = None
@@ -223,17 +257,32 @@ def analyze_cooling(kind, path, meta, rows):
 
 
 def analyze_reflow(path, meta, rows):
-    print(f"\n=== REFLOW RUN: {os.path.basename(path)} ({meta.get('profile', '?')}) ===")
+    profile_name = meta.get("profile", "?")
+    print(f"\n=== REFLOW RUN: {os.path.basename(path)} ({profile_name}) ===")
     print(f"Firmware: {meta.get('firmware', '?')} | End: {meta.get('end', '?')} | Samples: {len(rows)} | Duration: {rows[-1]['t']:.1f} s")
-    max_m = max(rows, key=lambda r: r["meas"])
+
     valid_t = [r for r in rows if math.isfinite(r["targ"])]
+    warm_start_c = (valid_t[0]["meas"] - valid_t[0]["targ"]) if valid_t else 0.0
+    if warm_start_c >= 8.0:
+        print(f"Warm start: plate started {warm_start_c:+.1f} C above initial target ({valid_t[0]['meas']:.1f} vs {valid_t[0]['targ']:.1f} C)")
+
+    max_m = max(rows, key=lambda r: r["meas"])
     max_t = max(valid_t, key=lambda r: r["targ"]) if valid_t else None
     peak_err = (max_m["meas"] - max_t["targ"]) if max_t else 0.0
     peak_lag = (max_m["t"] - max_t["t"]) if max_t else 0.0
     print(f"Peak measured: {max_m['meas']:.2f} C @ t={max_m['t']:.1f} s"
           + (f" | Peak target: {max_t['targ']:.2f} C @ t={max_t['t']:.1f} s (err {peak_err:+.2f} C, lag {peak_lag:+.1f} s)" if max_t else ""))
 
-    stage_stats = {"_peak_err": peak_err, "_peak_lag": peak_lag}
+    stage_stats = {
+        "_file": os.path.basename(path),
+        "_profile": profile_name,
+        "_firmware": meta.get("firmware", "?"),
+        "_peak_target": max_t["targ"] if max_t else 0.0,
+        "_peak_err": peak_err,
+        "_peak_lag": peak_lag,
+        "_warm_start_c": warm_start_c,
+        "_cool_reheat_spikes": [],
+    }
     print("Stage    | Dur(s) | RMSE(C) | AvgErr(M-T) | MaxAbsErr | FanMin | FanMax | FanAvg")
     for st in ("PREHEAT", "SOAK", "REFLOW", "COOL"):
         sub = [r for r in rows if r["stage"] == st and math.isfinite(r["targ"])]
@@ -245,6 +294,7 @@ def analyze_reflow(path, meta, rows):
         max_e = max(abs(e) for e in errs)
         fans = [r["fan1"] for r in sub]
         avg_f = sum(fans) / len(fans)
+        tail_f = sum(fans[-10:]) / max(1, len(fans[-10:]))
         fan_jumps = sum(
             1 for i in range(1, len(fans))
             if 0 < fans[i] < 100 and 0 < fans[i - 1] < 100 and abs(fans[i] - fans[i - 1]) >= 5
@@ -253,23 +303,63 @@ def analyze_reflow(path, meta, rows):
             1 for i in range(1, len(fans))
             if (fans[i] == 0) != (fans[i - 1] == 0)
         )
+        dur_s = max(1.0, sub[-1]["t"] - sub[0]["t"])
+        fan_jumps_per_min = fan_jumps / (dur_s / 60.0)
+        settled_rmse = rmse
+        if st == "PREHEAT" and warm_start_c >= 8.0:
+            settled = [r["meas"] - r["targ"] for r in sub if r["t"] >= 30.0]
+            if settled:
+                settled_rmse = math.sqrt(sum(e * e for e in settled) / len(settled))
+
         stage_stats[st] = {
             "rmse": rmse,
+            "settled_rmse": settled_rmse,
             "avg_e": avg_e,
             "max_e": max_e,
             "avg_f": avg_f,
             "max_f": max(fans),
+            "tail_f": tail_f,
             "end_e": errs[-1],
             "fan_jumps": fan_jumps,
+            "fan_jumps_per_min": fan_jumps_per_min,
             "fan_toggles": fan_toggles,
         }
         print(f"{st:8s} | {sub[-1]['t']-sub[0]['t']:6.1f} | {rmse:7.2f} | {avg_e:+11.2f} | {max_e:9.2f} | {min(fans):5d}% | {max(fans):5d}% | {avg_f:5.1f}%")
+
+        if st == "COOL":
+            spikes = detect_cool_reheat_spikes(sub)
+            stage_stats["_cool_reheat_spikes"] = spikes
+
+    # Diagnostic callouts for this run
+    if warm_start_c >= 8.0 and "PREHEAT" in stage_stats:
+        print(f"  -> PREHEAT settled RMSE (t>=30s): {stage_stats['PREHEAT']['settled_rmse']:.2f} C (raw {stage_stats['PREHEAT']['rmse']:.2f} C inflated by warm start)")
+    if "SOAK" in stage_stats:
+        s = stage_stats["SOAK"]
+        if s["avg_e"] > 3.0 and s["avg_f"] > 10.0:
+            print(f"  -> SOAK overshoot + fan fighting heater: avg {s['avg_e']:+.2f} C, fan {s['avg_f']:.1f}% (check feedforward double-counting / lower CTRL_KP).")
+    if peak_lag > 15.0 and peak_err > 1.0:
+        print(f"  -> Peak overhang: plate stayed above peak for +{peak_lag:.1f} s (trigger fastCoolDrop immediately at start of COOL).")
+    spikes = stage_stats["_cool_reheat_spikes"]
+    if spikes:
+        desc = ", ".join(f"t={sp['t0']:.0f}-{sp['t1']:.0f}s ({sp['m_min']:.1f}->{sp['m_max']:.1f} C, +{sp['delta']:.1f} C)" for sp in spikes)
+        print(f"  -> COOL RE-HEATING BUG detected: {desc}")
+        print("     Heater fired mid-COOL! Ensure Runtime.h clamps desiredSetpoint to stockMinSetpoint throughout COOL.")
+    # Detect isolated EMI raw ADC spikes (>7 C from neighbors)
+    emi_spikes = sum(
+        1 for i in range(1, len(rows) - 1)
+        if abs(rows[i]["raw"] - 0.5 * (rows[i - 1]["raw"] + rows[i + 1]["raw"])) > 7.0
+    )
+    if emi_spikes >= 5:
+        print(f"  -> EMI ADC spikes: {emi_spikes} single-sample raw_c glitches (>7 C from neighbors); Hardware.h slew-clamp mitigates these.")
     if "COOL" in stage_stats:
         c = stage_stats["COOL"]
-        if c["fan_jumps"] > 20:
-            print(f"Fan jitter warning: {c['fan_jumps']} mid-range jumps >=5% during COOL (consider FAN_DEADBAND_PCT = 8).")
-        if c["fan_toggles"] > 12:
-            print(f"Fan toggle note: {c['fan_toggles']} on/off transitions during COOL (normal when tracking close to curve with sensor noise).")
+        if c["fan_jumps_per_min"] > 18.0:
+            print(f"  -> Fan jitter warning: {c['fan_jumps_per_min']:.1f} mid-range jumps/min during COOL (consider FAN_DEADBAND_PCT = 10).")
+        if c["end_e"] > 4.0:
+            if c["tail_f"] >= 95.0:
+                print(f"  -> COOL tail saturated: ended {c['end_e']:+.1f} C above target with fan at {c['tail_f']:.0f}% (extend profile COOL time or move fan closer).")
+            else:
+                print(f"  -> COOL tail under-driven: ended {c['end_e']:+.1f} C above target with fan only at {c['tail_f']:.0f}% (lower FAN_FULL_ERROR_C to 6.0f).")
     return stage_stats
 
 
@@ -289,11 +379,24 @@ def print_comparison(passive, active):
             print(f"{hi:3d} -> {lo:3d} C | {tp:5.0f}s ({tp/60:4.1f}m) | {ta:5.0f}s ({ta/60:4.1f}m) | {tp/ta:4.2f}x")
 
 
-def print_recommendations(heat, passive, active, reflow):
+def print_recommendations(heat, passive, active, latest_by_profile):
+    reflows = list(latest_by_profile.values())
+
+    if reflows:
+        print("\n=== LATEST RUN PER PROFILE (USED FOR TUNING) ===")
+        print("File            | Profile             | PeakErr | SoakAvg | CoolRMSE | CoolEnd | TailFan | ReheatSpikes")
+        for r in reflows:
+            soak_avg = r["SOAK"]["avg_e"] if "SOAK" in r else 0.0
+            cool_rmse = r["COOL"]["rmse"] if "COOL" in r else 0.0
+            cool_end = r["COOL"]["end_e"] if "COOL" in r else 0.0
+            tail_f = r["COOL"]["tail_f"] if "COOL" in r else 0.0
+            n_sp = len(r["_cool_reheat_spikes"])
+            print(f"{r['_file']:15s} | {r['_profile'][:19]:19s} | {r['_peak_err']:+6.2f}C | {soak_avg:+6.2f}C | {cool_rmse:7.2f}C | {cool_end:+6.1f}C | {tail_f:6.0f}% | {n_sp}")
+
     print("\n=== RECOMMENDED main/Config.h VALUES ===")
 
-    # Noise / EMA filtering
-    raw_std = heat["raw_std"] if heat and heat["raw_std"] is not None else 0.9
+    # Noise / EMA filtering (default to 1.0 C stdev -> 0.16 alpha when no heat log passed)
+    raw_std = heat["raw_std"] if heat and heat["raw_std"] is not None else 1.0
     if raw_std >= 1.0:
         filter_alpha = 0.16
         rate_points = 20
@@ -307,63 +410,97 @@ def print_recommendations(heat, passive, active, reflow):
         rate_points = 12
         min_rate_samples = 5
 
-    # Lookahead & PID gains from thermal time constant + observed reflow error
+    # Pure feedforward lookahead (seconds) from passive thermal time constant
     tau_p = passive["fit"]["tau"] if passive and passive["fit"] else None
     tau_a = active["fit"]["tau"] if active and active["fit"] else None
-    if tau_p and tau_p > 800:
-        lookahead = 10.0
-    elif tau_p and tau_p > 400:
-        lookahead = 8.0
+    if tau_p is None or tau_p > 800:
+        lookahead = 15.0
+    elif tau_p > 400:
+        lookahead = 12.0
     else:
-        lookahead = 6.0
+        lookahead = 8.0
 
-    # Default baseline matches the tuned v1.0.5+ gains; only adjust
-    # when the observed reflow run shows meaningful error.
-    kp = 2.2
-    ki = 0.055
+    # Baseline PID gains for pure-feedforward + true-error PID (v1.1.1+)
+    kp = 2.3
+    ki = 0.060
     kd = 3.0
-    kp_note = "keep (well-tuned)"
-    if reflow:
-        peak_err = reflow.get("_peak_err", 0.0)
-        if peak_err <= -2.0:
+    kp_note = "well-balanced across profiles"
+
+    if reflows:
+        peak_errs = [r["_peak_err"] for r in reflows]
+        med_peak = statistics.median(peak_errs)
+        max_peak = max(peak_errs)
+        min_peak = min(peak_errs)
+        soak_avgs = [r["SOAK"]["avg_e"] for r in reflows if "SOAK" in r]
+        max_soak_over = max(soak_avgs) if soak_avgs else 0.0
+        any_soak_fight = any(
+            "SOAK" in r and r["SOAK"]["avg_e"] > 3.0 and r["SOAK"]["avg_f"] > 10.0
+            for r in reflows
+        )
+        any_reheat = any(len(r["_cool_reheat_spikes"]) > 0 for r in reflows)
+
+        if any_soak_fight:
+            kp = 2.0
+            ki = 0.050
+            kd = 3.0
+            kp_note = f"softened for SOAK overshoot ({max_soak_over:+.1f} C) + ensure error=target-current"
+        elif med_peak <= -2.0 and max_peak < 1.5:
             kp = 2.5
             ki = 0.065
-            kp_note = f"increase (peak {peak_err:+.2f} C below target)"
-        elif peak_err >= 3.0:
-            kp = 1.6
-            ki = 0.035
-            kd = 3.6
-            kp_note = f"reduce (peak {peak_err:+.2f} C overshoot)"
+            kp_note = f"increase (median peak {med_peak:+.2f} C below target)"
+        elif med_peak >= 2.5 or max_peak >= 4.0:
+            kp = 1.9
+            ki = 0.045
+            kd = 3.5
+            kp_note = f"reduce (median peak {med_peak:+.2f} C, max {max_peak:+.2f} C overshoot)"
+        elif min_peak <= -2.0 and max_peak >= 2.0:
+            kp = 2.3
+            ki = 0.060
+            kd = 3.0
+            kp_note = f"balanced (spread {min_peak:+.1f} to {max_peak:+.1f} C across profiles)"
 
-    # Fan curve & deadband from reflow COOL lag + jitter
-    fan_on = 2.0
-    fan_off = 1.0
-    fan_full = 8.0
-    fan_min = 40
-    fan_deadband = 8
-    tail_note = None
-    if reflow and "COOL" in reflow:
-        cool = reflow["COOL"]
-        if cool["avg_e"] > 6.0 and cool["avg_f"] < 90.0:
-            fan_full = 8.0
-            fan_min = 40
-        elif cool["avg_e"] < -3.0:
-            fan_full = 15.0
-            fan_min = 25
-        if cool["fan_jumps"] > 40:
-            fan_deadband = 8
-        elif cool["fan_jumps"] <= 20:
-            fan_deadband = 5
-        if cool["end_e"] > 4.0:
-            tail_note = (
-                f"COOL ended {cool['end_e']:+.1f} C above target — add an exponential mid-cool "
-                f"waypoint (~95-120 C) and extend the tail to match active cooling tau."
+        # Fan curve & deadband aggregated across latest runs
+        fan_on = 2.0
+        fan_off = 1.0
+        fan_full = 6.0
+        fan_min = 40
+        fan_deadband = 10
+        cools = [r["COOL"] for r in reflows if "COOL" in r]
+        notes = []
+        if any_reheat:
+            notes.append(
+                "Mid-COOL heater re-firing was detected in one or more logs. "
+                "Update Runtime.h so coolingStage forces desiredSetpoint = stockMinSetpoint "
+                "whenever current > target - 5 C, and re-test before changing COOL profile times."
             )
-        elif cool["rmse"] <= 3.5 and cool["max_f"] < 95:
-            tail_note = (
-                f"COOL tracking looks great (RMSE {cool['rmse']:.2f} C, end err {cool['end_e']:+.1f} C, "
-                f"max fan {cool['max_f']}% — headroom available)."
-            )
+        if cools:
+            worst_end = max(c["end_e"] for c in cools)
+            worst_end_run = max(cools, key=lambda c: c["end_e"])
+            max_jpm = max(c["fan_jumps_per_min"] for c in cools)
+            if max_jpm <= 8.0:
+                fan_deadband = 8
+            if worst_end > 4.0 and worst_end_run["tail_f"] >= 95.0:
+                notes.append(
+                    f"COOL ended {worst_end:+.1f} C above target with fan saturated ({worst_end_run['tail_f']:.0f}%) — "
+                    f"extend profile COOL duration or move fan closer to the plate."
+                )
+            elif worst_end > 4.0 and worst_end_run["tail_f"] < 95.0:
+                fan_full = 6.0
+                notes.append(
+                    f"COOL ended {worst_end:+.1f} C above target while fan was only at {worst_end_run['tail_f']:.0f}% — "
+                    f"tightening FAN_FULL_ERROR_C = 6.0f gives full cooling authority earlier."
+                )
+            elif all(c["rmse"] <= 3.5 and c["end_e"] <= 4.0 for c in cools) and not any_reheat:
+                notes.append(
+                    f"COOL tracking is spot-on across all latest runs (max end err {worst_end:+.1f} C)."
+                )
+    else:
+        fan_on = 2.0
+        fan_off = 1.0
+        fan_full = 6.0
+        fan_min = 40
+        fan_deadband = 10
+        notes = []
 
     print(f"constexpr float CTRL_LOOKAHEAD_S = {lookahead:.1f}f;")
     print(f"constexpr float CTRL_KP = {kp:.1f}f;          // {kp_note}")
@@ -377,8 +514,9 @@ def print_recommendations(heat, passive, active, reflow):
     print(f"constexpr float FAN_FULL_ERROR_C = {fan_full:.1f}f;")
     print(f"constexpr uint8_t FAN_MIN_PCT = {fan_min};")
     print(f"constexpr uint8_t FAN_DEADBAND_PCT = {fan_deadband};")
-    if tail_note:
-        print(f"\nNote: {tail_note}")
+
+    for note in notes:
+        print(f"\nNote: {note}")
 
     if tau_a and active and active["fit"]:
         tamb = active["fit"]["tamb"]
@@ -387,9 +525,12 @@ def print_recommendations(heat, passive, active, reflow):
             if peak <= 60 or tamb >= 60:
                 continue
             est_s = -tau_a * math.log((60.0 - tamb) / (peak - tamb))
-            # Add ~10% headroom for thermal lag / PWM margin
-            rec_s = int(math.ceil((est_s * 1.10) / 10.0) * 10)
-            print(f"  {peak} C -> 60 C: model ~{est_s:.0f} s -> profile cool segment ~{rec_s} s")
+            # Add ~15% headroom for PWM modulation & thermal lag
+            rec_s = int(math.ceil((est_s * 1.15) / 10.0) * 10)
+            # Suggested exponential midpoint at 45% of cooling time
+            mid_s = int(round(rec_s * 0.45 / 10.0) * 10)
+            mid_t = int(round(tamb + (peak - tamb) * math.exp(-mid_s / (tau_a * 1.15))))
+            print(f"  {peak} C -> 60 C: model ~{est_s:.0f} s -> cool segment ~{rec_s} s (mid waypoint +{mid_s}s @ ~{mid_t} C)")
 
     if heat and heat["peak_10s"]:
         print(f"\nNote: Peak measured heating rate is {heat['peak_10s']:+.2f} C/s; avoid profile ramps faster than this.")
@@ -411,8 +552,8 @@ def main():
         print("No CSV files matched.", file=sys.stderr)
         sys.exit(1)
 
-    heat = passive = active = reflow = None
-    reflow_name = None
+    heat = passive = active = None
+    latest_by_profile = {}
     for path in paths:
         if not os.path.isfile(path):
             print(f"Skipping missing file: {path}", file=sys.stderr)
@@ -429,18 +570,16 @@ def main():
         elif kind == "active":
             active = analyze_cooling("active", path, meta, rows)
         elif kind == "reflow":
-            reflow = analyze_reflow(path, meta, rows)
-            reflow_name = os.path.basename(path)
+            stats = analyze_reflow(path, meta, rows)
+            latest_by_profile[stats["_profile"]] = stats
         else:
             print(f"\nSkipping unrecognized log type: {path} ({meta})")
 
     if passive and active:
         print_comparison(passive, active)
 
-    if any((heat, passive, active, reflow)):
-        if reflow_name:
-            print(f"\n(Recommendations based on latest reflow run: {reflow_name})")
-        print_recommendations(heat, passive, active, reflow)
+    if any((heat, passive, active)) or latest_by_profile:
+        print_recommendations(heat, passive, active, latest_by_profile)
     else:
         print("No usable logs found.", file=sys.stderr)
         sys.exit(1)

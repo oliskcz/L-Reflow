@@ -411,7 +411,7 @@ private:
       futureTarget = target;
     }
 
-    float error = futureTarget - current;
+    float error = target - current;
 
     bool heatingRamp =
       (mode == Mode::REFLOW) && (futureTarget > target + 1.0f);
@@ -523,10 +523,12 @@ private:
       desiredSetpoint = (float)hw.estimatedSetpoint;
     }
 
-    // During an active cooldown with plate above target,
-    // drop the heater setpoint aggressively toward stock minimum.
-    if (coolingStage && current > target + 2.0f) {
-      desiredSetpoint = min(desiredSetpoint, (float)hw.stockMinSetpoint);
+    // During an active cooldown (downward ramp in Reflow, or plate
+    // well above target in hold modes), keep the heater setpoint at
+    // stock minimum so the hotplate never re-fires mid-cool when
+    // the fan brings the plate down onto the target curve.
+    if (coolingStage && current > target - 5.0f) {
+      desiredSetpoint = (float)hw.stockMinSetpoint;
     }
 
     int16_t minSp = hw.stockMinSetpoint;
@@ -555,8 +557,8 @@ private:
 
     // Limit burst size per update during normal tracking so button
     // pulses stay short, but allow dropping straight to minSp when
-    // actively cooling to avoid multi-step shutdown delay.
-    bool fastCoolDrop = coolingStage && current > target + 2.0f && clamped == minSp;
+    // actively cooling to avoid multi-step shutdown delay at peak.
+    bool fastCoolDrop = coolingStage && clamped == minSp;
     if (!fastCoolDrop) {
       if (delta > CTRL_MAX_STEP_C) {
         clamped = hw.estimatedSetpoint + CTRL_MAX_STEP_C;

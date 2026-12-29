@@ -1792,6 +1792,10 @@ private:
       }
     }
 
+    const int pillY = showHints ? 191 : 194;
+    const int pillH = showHints ? 14 : 18;
+    const int pillTextY = pillY + (pillH - 7) / 2;
+
     for (int i = 0; i < 4; i++) {
 
       int x = 5 + i * 78;
@@ -1800,9 +1804,9 @@ private:
 
       canvas->fillRoundRect(
         x,
-        194,
+        pillY,
         76,
-        19,
+        pillH,
         3,
         selected ? SELECTED : PANEL
       );
@@ -1810,8 +1814,26 @@ private:
       centered(
         labels[i],
         x + 38,
-        200,
+        pillTextY,
         selected ? GREEN : MUTED
+      );
+    }
+
+    // Active profile name and liquidus temperature below stage pills
+    const int infoY = showHints ? 208 : 221;
+    text(
+      shorten(String(rt.active.name), 28),
+      8,
+      infoY,
+      WHITE
+    );
+
+    if (rt.active.liquidus > 0.0f) {
+      rightText(
+        "LIQ " + String((int)roundf(rt.active.liquidus)) + "C",
+        311,
+        infoY,
+        AMBER
       );
     }
   }
