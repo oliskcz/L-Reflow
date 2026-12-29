@@ -1189,7 +1189,7 @@ private:
   // Leaded solder
   // Liquidus: 183 C
   // Peak:     235 C
-  // Duration: 340 seconds
+  // Duration: 770 seconds (tuned to measured heat/active-cool rates)
   // ==========================================================
 
   void addSn63Pb37() {
@@ -1207,31 +1207,31 @@ private:
 
     p->liquidus = 183.0f;
 
-    p->preheatEnd = 30;
+    p->preheatEnd = 70;
 
-    p->soakEnd = 120;
+    p->soakEnd = 160;
 
-    p->reflowEnd = 240;
+    p->reflowEnd = 380;
 
     //         Time    Temp    Fan1  Fan2
 
     p->addPoint(0,      30,      0,    0);
-    p->addPoint(20,     90,      0,    0);
-    p->addPoint(30,    100,      0,    0);
-    p->addPoint(40,    110,      0,    0);
+    p->addPoint(60,     90,      0,    0);
+    p->addPoint(70,    100,      0,    0);
+    p->addPoint(80,    110,      0,    0);
 
-    p->addPoint(110,   140,      0,    0);
-    p->addPoint(120,   150,      0,    0);
-    p->addPoint(130,   160,      0,    0);
+    p->addPoint(150,   140,      0,    0);
+    p->addPoint(160,   150,      0,    0);
+    p->addPoint(170,   160,      0,    0);
 
-    p->addPoint(150,   183,      0,    0);
+    p->addPoint(190,   183,      0,    0);
 
-    p->addPoint(200,   230,      0,    0);
-    p->addPoint(210,   235,      0,    0);
-    p->addPoint(220,   230,      0,    0);
+    p->addPoint(240,   230,      0,    0);
+    p->addPoint(250,   235,      0,    0);
+    p->addPoint(260,   230,      0,    0);
 
-    p->addPoint(240,   183,      0,    0);
-    p->addPoint(340,    50,      0,    0);
+    p->addPoint(380,   183,      0,    0);
+    p->addPoint(770,    60,      0,    0);
 
     commitFactoryProfile(p);
   }
@@ -1244,7 +1244,7 @@ private:
   // Lead-free solder
   // Liquidus: 217 C
   // Peak:     249 C
-  // Duration: 330 seconds
+  // Duration: 860 seconds (tuned to measured heat/active-cool rates)
   // ==========================================================
 
   void addSAC305() {
@@ -1262,27 +1262,27 @@ private:
 
     p->liquidus = 217.0f;
 
-    p->preheatEnd = 90;
+    p->preheatEnd = 110;
 
-    p->soakEnd = 180;
+    p->soakEnd = 200;
 
-    p->reflowEnd = 270;
+    p->reflowEnd = 370;
 
     //         Time    Temp    Fan1  Fan2
 
     p->addPoint(0,      30,      0,    0);
 
-    p->addPoint(90,    150,      0,    0);
+    p->addPoint(110,   150,      0,    0);
 
-    p->addPoint(180,   175,      0,    0);
+    p->addPoint(200,   175,      0,    0);
 
-    p->addPoint(210,   217,      0,    0);
+    p->addPoint(240,   217,      0,    0);
 
-    p->addPoint(240,   249,      0,    0);
+    p->addPoint(290,   249,      0,    0);
 
-    p->addPoint(270,   217,      0,    0);
+    p->addPoint(370,   217,      0,    0);
 
-    p->addPoint(330,    50,      0,    0);
+    p->addPoint(860,    60,      0,    0);
 
     commitFactoryProfile(p);
   }
@@ -1295,7 +1295,7 @@ private:
   // Low temperature solder
   // Liquidus: 138 C
   // Peak:     165 C
-  // Duration: 390 seconds
+  // Duration: 640 seconds (tuned to measured active-cool rate)
   // ==========================================================
 
   void addSn42Bi58() {
@@ -1317,7 +1317,7 @@ private:
 
     p->soakEnd = 180;
 
-    p->reflowEnd = 270;
+    p->reflowEnd = 320;
 
     //         Time    Temp    Fan1  Fan2
 
@@ -1331,9 +1331,9 @@ private:
 
     p->addPoint(240,   165,      0,    0);
 
-    p->addPoint(270,   138,      0,    0);
+    p->addPoint(320,   138,      0,    0);
 
-    p->addPoint(390,    50,      0,    0);
+    p->addPoint(640,    60,      0,    0);
 
     commitFactoryProfile(p);
   }
@@ -1346,8 +1346,8 @@ private:
   // Low-temperature no-clean paste (ROL0, T4, 50g)
   // Alloy:    Sn42/Bi57.6/Ag0.4
   // Liquidus: 138 C
-  // Peak:     165 C (10 s hold, 60 s TAL)
-  // Duration: 360 seconds
+  // Peak:     165 C (10 s hold, ~120 s TAL)
+  // Duration: 650 seconds (tuned to measured active-cool rate)
   // ==========================================================
 
   void addChipQuikTS391LT50() {
@@ -1369,7 +1369,7 @@ private:
 
     p->soakEnd = 180;
 
-    p->reflowEnd = 270;
+    p->reflowEnd = 330;
 
     //         Time    Temp    Fan1  Fan2
 
@@ -1385,9 +1385,9 @@ private:
 
     p->addPoint(245,   165,      0,    0);
 
-    p->addPoint(270,   138,      0,    0);
+    p->addPoint(330,   138,      0,    0);
 
-    p->addPoint(360,    50,      0,    0);
+    p->addPoint(650,    60,      0,    0);
 
     commitFactoryProfile(p);
   }

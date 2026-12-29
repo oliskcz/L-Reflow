@@ -3,7 +3,7 @@
 #include <Arduino.h>
 #include <math.h>
 
-#define LYRION_VERSION "1.0.4"
+#define LYRION_VERSION "1.0.5"
 #define LYRION_DEVICE  "Lyrion S3"
 
 // ============================================================
@@ -78,7 +78,7 @@ constexpr int16_t CTRL_MAX_STEP_C = 40;
 
 // Feedforward lookahead along the profile curve (seconds) for
 // ramping modes (Reflow) and PID gains mapped to setpoint bias.
-constexpr float CTRL_LOOKAHEAD_S = 8.0f;
+constexpr float CTRL_LOOKAHEAD_S = 12.0f;
 constexpr float CTRL_KP = 1.6f;
 constexpr float CTRL_KI = 0.035f;
 constexpr float CTRL_KI_MAX_BIAS_C = 30.0f;
@@ -107,7 +107,7 @@ constexpr float TEMP_OFFSET_MV = 500.0f;
 constexpr float TEMP_MV_PER_C = 5.0f;
 constexpr float ADC_SCALE = 1.02f;
 
-constexpr float FILTER_ALPHA = 0.22f;
+constexpr float FILTER_ALPHA = 0.16f;
 
 constexpr uint8_t ADC_SAMPLES = 32;
 constexpr uint32_t SENSOR_INTERVAL_MS = 250;

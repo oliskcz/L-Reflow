@@ -484,7 +484,7 @@ public:
   }
 
 private:
-  static constexpr int RATE_POINTS = 12;
+  static constexpr int RATE_POINTS = 20;
 
   float rateTemps[RATE_POINTS] = {};
   uint32_t rateTimes[RATE_POINTS] = {};
@@ -561,7 +561,7 @@ private:
     rateTimes[rateCount] = now;
     rateCount++;
 
-    if (rateCount < 5) {
+    if (rateCount < 8) {
       temperature.rate = NAN;
       return;
     }
