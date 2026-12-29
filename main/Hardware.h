@@ -181,9 +181,6 @@ public:
       (amplifierMv - TEMP_OFFSET_MV) /
       TEMP_MV_PER_C;
 
-    temperature.adcMv = (uint32_t)median;
-    temperature.raw = raw;
-
     bool valid =
       isfinite(raw) &&
       median > 30 &&
@@ -196,12 +193,15 @@ public:
 
       // Ignore brief EMI spikes (e.g. mains relay switching)
       // until SENSOR_FAULT_COUNT consecutive reads fail.
+      // Preserve last good raw/adcMv while ignoring the spike.
       if (invalidStreak < SENSOR_FAULT_COUNT &&
           temperature.valid &&
           isfinite(temperature.filtered)) {
         return true;
       }
 
+      temperature.adcMv = (uint32_t)median;
+      temperature.raw = raw;
       temperature.timestamp = now;
       temperature.valid = false;
       temperature.filtered = NAN;
@@ -212,6 +212,8 @@ public:
       return false;
     }
 
+    temperature.adcMv = (uint32_t)median;
+    temperature.raw = raw;
     invalidStreak = 0;
     temperature.timestamp = now;
 
@@ -339,6 +341,7 @@ public:
     stockKnown = false;
     stockBusy = true;
     stockCompleted = false;
+    finishingEarly = false;
     queuedStockTarget = -1;
 
     stockRelease();
@@ -363,12 +366,15 @@ public:
 
     queuedStockTarget = followUpTarget;
 
-    if (stockStage == 0) {
+    if (stockStage == 0 || stockStage == 1) {
       stockRemaining = 0;
-      stockTarget = estimatedSetpoint;
-    } else if (stockStage == 1) {
-      stockRemaining = 0;
-      stockTarget = estimatedSetpoint;
+      finishingEarly = true;
+      // Only snapshot stockTarget now if no step pulse is currently
+      // HIGH; otherwise updateStock() snapshots it after the in-flight
+      // pulse finishes updating estimatedSetpoint (prevents 1 C drift).
+      if (!(stockStage == 1 && pulseState == 1)) {
+        stockTarget = estimatedSetpoint;
+      }
     }
   }
 
@@ -385,6 +391,7 @@ public:
     stockBusy = false;
     stockKnown = false;
     stockCompleted = false;
+    finishingEarly = false;
     queuedStockTarget = -1;
     pulseState = 0;
   }
@@ -422,6 +429,9 @@ public:
         stockStage = 1;
         pulse(stockStepPin, now);
       } else {
+        if (finishingEarly) {
+          stockTarget = estimatedSetpoint;
+        }
         stockStage = 2;
         pulse(STOCK_ENT, now);
       }
@@ -436,6 +446,9 @@ public:
       if (stockRemaining > 0) {
         pulse(stockStepPin, now);
       } else {
+        if (finishingEarly) {
+          stockTarget = estimatedSetpoint;
+        }
         stockStage = 2;
         pulse(STOCK_ENT, now);
       }
@@ -448,6 +461,7 @@ public:
     estimatedSetpoint = stockTarget;
     stockBusy = false;
     stockCompleted = true;
+    finishingEarly = false;
 
     // The command completed, so the estimate now matches
     // the requested setpoint. Keep it trusted so the next
@@ -486,6 +500,7 @@ private:
 
   int16_t stockTarget = 0;
   int16_t queuedStockTarget = -1;
+  bool finishingEarly = false;
   uint32_t pulseStarted = 0;
 
   void setupFan(int pin) {
@@ -495,8 +510,12 @@ private:
     pinMode(pin, OUTPUT);
 
     if (FAN_PWM_VALIDATED) {
-      ledcAttach(pin, 20000, 8);
-      ledcWrite(pin, 0);
+      if (!ledcAttach(pin, FAN_PWM_FREQ_HZ, 8)) {
+        Serial.printf("Fan PWM attach failed on pin %d (%lu Hz)\n",
+                      pin, (unsigned long)FAN_PWM_FREQ_HZ);
+      } else {
+        ledcWrite(pin, 0);
+      }
     }
   }
 

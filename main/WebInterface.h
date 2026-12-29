@@ -14,9 +14,23 @@
 #include <ArduinoJson.h>
 #include <esp_system.h>
 #include <Update.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 
 class WebInterface {
 public:
+  struct WebLock {
+    SemaphoreHandle_t mtx;
+    explicit WebLock(SemaphoreHandle_t m) : mtx(m) {
+      if (mtx) xSemaphoreTakeRecursive(mtx, portMAX_DELAY);
+    }
+    ~WebLock() {
+      if (mtx) xSemaphoreGiveRecursive(mtx);
+    }
+  };
+
+  SemaphoreHandle_t webMutex = nullptr;
+
   WiFiManager manager;
   WebServer server{80};
 
@@ -25,7 +39,7 @@ public:
   Storage* storage = nullptr;
   ProfileManager* profiles = nullptr;
 
-  bool portalActive = false;
+  volatile bool portalActive = false;
   bool serverRunning = false;
   bool routesReady = false;
 
@@ -34,6 +48,7 @@ public:
 
   // Over-the-air update state.
   bool updateActive = false;
+  bool updateStarted = false;
   bool updateCheckedFirstByte = false;
   String updateError;
   uint32_t rebootAt = 0;
@@ -44,6 +59,10 @@ public:
     Storage &store,
     ProfileManager &pm
   ) {
+    if (!webMutex) {
+      webMutex = xSemaphoreCreateRecursiveMutex();
+    }
+
     hardware = &hw;
     runtime = &rt;
     storage = &store;
@@ -117,6 +136,8 @@ public:
   }
 
   void startPortal() {
+    WebLock lock(webMutex);
+
     if (
       runtime->running() ||
       hardware->stockBusy ||
@@ -139,6 +160,8 @@ public:
   }
 
   void stopPortal() {
+    WebLock lock(webMutex);
+
     if (portalActive) {
       manager.stopConfigPortal();
     }
@@ -156,6 +179,8 @@ public:
   }
 
   void connectSaved() {
+    WebLock lock(webMutex);
+
     if (portalActive) return;
 
     storage->setWifiEnabled(true);
@@ -168,6 +193,8 @@ public:
   }
 
   void disableWifi() {
+    WebLock lock(webMutex);
+
     if (portalActive) {
       manager.stopConfigPortal();
       portalActive = false;
@@ -184,6 +211,8 @@ public:
   }
 
   void update() {
+    WebLock lock(webMutex);
+
     if (portalActive) {
       bool connected = manager.process();
 
@@ -323,6 +352,103 @@ private:
     return true;
   }
 
+  bool streamFileSafe(
+    const String &path,
+    const char* contentType,
+    const char* cacheControl = nullptr,
+    const char* contentDisposition = nullptr
+  ) {
+    File file;
+    size_t fileSize = 0;
+
+    {
+      Storage::FsLock lock(storage->fsMutex);
+      if (!storage->filesystemReady || !LittleFS.exists(path.c_str())) {
+        return false;
+      }
+
+      file = LittleFS.open(path, "r");
+      if (!file) {
+        return false;
+      }
+
+      fileSize = file.size();
+      storage->activeStreams++;
+    }
+
+    if (cacheControl) {
+      server.sendHeader("Cache-Control", cacheControl);
+    }
+
+    if (contentDisposition) {
+      server.sendHeader("Content-Disposition", contentDisposition);
+    }
+
+    server.setContentLength(fileSize);
+    server.send(200, contentType, "");
+
+    if (fileSize > 0) {
+      WiFiClient client = server.client();
+      client.setNoDelay(true);
+
+      static constexpr size_t FAST_BUF_SIZE = 4096;
+      static constexpr size_t FALLBACK_BUF_SIZE = 1024;
+      uint8_t* heapBuf = (uint8_t*)malloc(FAST_BUF_SIZE);
+      uint8_t stackBuf[FALLBACK_BUF_SIZE];
+      uint8_t* buf = heapBuf ? heapBuf : stackBuf;
+      size_t bufSize = heapBuf ? FAST_BUF_SIZE : FALLBACK_BUF_SIZE;
+
+      size_t offset = 0;
+      size_t sinceYield = 0;
+
+      while (offset < fileSize && client.connected()) {
+        size_t chunk = 0;
+
+        {
+          Storage::FsLock lock(storage->fsMutex);
+          if (!storage->filesystemReady) break;
+          chunk = file.read(buf, min(bufSize, fileSize - offset));
+        }
+
+        if (chunk == 0) break;
+
+        size_t written = 0;
+        while (written < chunk && client.connected()) {
+          size_t n = client.write(buf + written, chunk - written);
+          if (n == 0) {
+            vTaskDelay(pdMS_TO_TICKS(1));
+            if (!client.connected()) break;
+          } else {
+            written += n;
+          }
+        }
+
+        offset += chunk;
+        sinceYield += chunk;
+
+        // Yield periodically without stalling every TCP packet.
+        if (sinceYield >= 16384) {
+          sinceYield = 0;
+          vTaskDelay(1);
+        } else {
+          taskYIELD();
+        }
+      }
+
+      if (heapBuf) free(heapBuf);
+    }
+
+    {
+      Storage::FsLock lock(storage->fsMutex);
+      file.close();
+      if (storage->activeStreams > 0) {
+        storage->activeStreams--;
+      }
+    }
+
+    return true;
+  }
+
   void setupRoutes() {
     if (routesReady) return;
 
@@ -332,15 +458,7 @@ private:
       if (!authorize()) return;
 
       // Optional compiled React frontend.
-      if (
-        storage->filesystemReady &&
-        LittleFS.exists("/www/index.html")
-      ) {
-        File file =
-          LittleFS.open("/www/index.html", "r");
-
-        server.streamFile(file, "text/html");
-        file.close();
+      if (streamFileSafe("/www/index.html", "text/html")) {
         return;
       }
 
@@ -354,38 +472,17 @@ private:
     server.on("/app.js", HTTP_GET, [this]() {
       if (!authorize()) return;
 
-      File file = LittleFS.open("/www/app.js", "r");
-
-      if (!file) {
+      if (!streamFileSafe("/www/app.js", "application/javascript", "public, max-age=300")) {
         error(404, "Application bundle not found.");
-        return;
       }
-
-      server.sendHeader("Cache-Control", "public, max-age=300");
-
-      server.streamFile(
-        file,
-        "application/javascript"
-      );
-
-      file.close();
     });
 
     server.on("/style.css", HTTP_GET, [this]() {
       if (!authorize()) return;
 
-      File file =
-        LittleFS.open("/www/style.css", "r");
-
-      if (!file) {
+      if (!streamFileSafe("/www/style.css", "text/css", "public, max-age=300")) {
         error(404, "Stylesheet not found.");
-        return;
       }
-
-      server.sendHeader("Cache-Control", "public, max-age=300");
-
-      server.streamFile(file, "text/css");
-      file.close();
     });
 
     server.on("/api/status", HTTP_GET, [this]() {
@@ -457,13 +554,17 @@ private:
 
       JsonArray list = doc.to<JsonArray>();
 
-      for (int i = 0; i < profiles->count; i++) {
-        JsonObject obj = list.add<JsonObject>();
+      {
+        ProfileManager::Lock lock(profiles->mutex);
 
-        profiles->toJson(profiles->items[i], obj);
+        for (int i = 0; i < profiles->count; i++) {
+          JsonObject obj = list.add<JsonObject>();
 
-        obj["id"] = i;
-        obj["factory"] = i < profiles->factoryCount;
+          profiles->toJson(profiles->items[i], obj);
+
+          obj["id"] = i;
+          obj["factory"] = i < profiles->factoryCount;
+        }
       }
 
       sendJson(doc);
@@ -504,6 +605,8 @@ private:
       }
 
       int id = doc["id"] | -1;
+
+      ProfileManager::Lock lock(profiles->mutex);
 
       bool creating = id == -1;
 
@@ -557,6 +660,8 @@ private:
         }
 
         int id = server.arg("id").toInt();
+
+        ProfileManager::Lock lock(profiles->mutex);
 
         if (
           id < profiles->factoryCount ||
@@ -612,14 +717,16 @@ private:
       JsonArray list = doc.to<JsonArray>();
 
       if (storage->filesystemReady) {
-        for (int i = 0; i < MAX_LOGS; i++) {
-          if (storage->sequence <= (uint32_t)i) break;
+        uint32_t seq = storage->getSequence();
 
-          uint32_t id = storage->sequence - i;
+        for (int i = 0; i < MAX_LOGS; i++) {
+          if (seq <= (uint32_t)i) break;
+
+          uint32_t id = seq - i;
 
           if (
-            LittleFS.exists(
-              storage->makeLogPath(id)
+            storage->exists(
+              storage->makeLogPath(id).c_str()
             )
           ) {
             list.add(id);
@@ -639,11 +746,12 @@ private:
       }
 
       uint32_t id = server.arg("id").toInt();
+      uint32_t seq = storage->getSequence();
 
       if (
         id == 0 ||
-        id > storage->sequence ||
-        storage->sequence - id >= MAX_LOGS
+        id > seq ||
+        seq - id >= MAX_LOGS
       ) {
         error(404, "Invalid session.");
         return;
@@ -651,29 +759,18 @@ private:
 
       String path = storage->makeLogPath(id);
 
-      if (
-        storage->logging &&
-        path == storage->currentLog
-      ) {
+      if (storage->isActiveLog(path)) {
         error(409, "Session is still recording.");
         return;
       }
 
-      File file = LittleFS.open(path, "r");
-
-      if (!file) {
-        error(404, "Session not found.");
-        return;
-      }
-
-      server.sendHeader(
-        "Content-Disposition",
+      String disposition =
         "attachment; filename=\"lyrion-" +
-        String(id) + ".csv\""
-      );
+        String(id) + ".csv\"";
 
-      server.streamFile(file, "text/csv");
-      file.close();
+      if (!streamFileSafe(path, "text/csv", nullptr, disposition.c_str())) {
+        error(404, "Session not found.");
+      }
     });
 
     // Over-the-air firmware update. Upload the compiled
@@ -686,14 +783,19 @@ private:
         if (!authorize()) return;
 
         bool ok =
+          updateStarted &&
           updateError.length() == 0 &&
           !Update.hasError();
+
+        updateStarted = false;
 
         if (!ok) {
           String message =
             updateError.length()
               ? updateError
-              : String(Update.errorString());
+              : Update.hasError()
+                ? String(Update.errorString())
+                : String("No firmware file uploaded.");
 
           updateError = "";
 
@@ -715,6 +817,7 @@ private:
         if (upload.status == UPLOAD_FILE_START) {
           updateError = "";
           updateActive = false;
+          updateStarted = false;
           updateCheckedFirstByte = false;
 
           if (!server.authenticate(
@@ -734,10 +837,6 @@ private:
             return;
           }
 
-          if (storage->logging) {
-            storage->endLog("UPDATE");
-          }
-
           if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) {
             updateError =
               String("Update could not start: ") +
@@ -746,7 +845,12 @@ private:
             return;
           }
 
+          if (storage->logging) {
+            storage->endLog("UPDATE");
+          }
+
           updateActive = true;
+          updateStarted = true;
 
         } else if (upload.status == UPLOAD_FILE_WRITE) {
           if (!updateActive) return;

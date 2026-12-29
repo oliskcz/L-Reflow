@@ -1090,7 +1090,7 @@ private:
       !hw.temperature.valid
         ? tr(langIndex, TextId::SENSOR_FAULT)
         : isHot
-          ? String(tr(langIndex, TextId::PLATE_TEMP)) + " ! HOT"
+          ? "! HOT"
           : tr(langIndex, TextId::PLATE_TEMP),
       10,
       39,
@@ -1997,23 +1997,27 @@ private:
       int position = 0;
       int total = 0;
 
-      for (int i = 0; i < profiles.count; i++) {
-        if (profiles.items[i].mode != rt.mode) continue;
+      {
+        ProfileManager::Lock lock(profiles.mutex);
 
-        total++;
+        for (int i = 0; i < profiles.count; i++) {
+          if (profiles.items[i].mode != rt.mode) continue;
 
-        if (i <= selectedProfile) position++;
-      }
+          total++;
 
-      if (
-        rt.state == RunState::PREVIEW &&
-        total > 1 &&
-        selectedProfile < profiles.count &&
-        profiles.items[selectedProfile].mode == rt.mode
-      ) {
-        profileLabel +=
-          " (" + String(position) +
-          "/" + String(total) + ")";
+          if (i <= selectedProfile) position++;
+        }
+
+        if (
+          rt.state == RunState::PREVIEW &&
+          total > 1 &&
+          selectedProfile < profiles.count &&
+          profiles.items[selectedProfile].mode == rt.mode
+        ) {
+          profileLabel +=
+            " (" + String(position) +
+            "/" + String(total) + ")";
+        }
       }
 
       // Show selected profile prominently inside a highlighted strip
@@ -2034,12 +2038,11 @@ private:
         GREEN
       );
 
-      fontText(
+      utf8Text(
         profileLabel,
         14,
         208,
-        WHITE,
-        &FreeSans9pt7b
+        WHITE
       );
 
       if (rt.mode == Mode::REFLOW) {
@@ -2072,9 +2075,12 @@ private:
 
         int modeProfiles = 0;
 
-        for (int i = 0; i < profiles.count; i++) {
-          if (profiles.items[i].mode == rt.mode) {
-            modeProfiles++;
+        {
+          ProfileManager::Lock lock(profiles.mutex);
+          for (int i = 0; i < profiles.count; i++) {
+            if (profiles.items[i].mode == rt.mode) {
+              modeProfiles++;
+            }
           }
         }
 
@@ -2741,20 +2747,21 @@ private:
 
     uint32_t ids[MAX_LOGS];
     int count = 0;
+    uint32_t seq = storage.getSequence();
 
     for (
       uint32_t i = 0;
       i < MAX_LOGS &&
-      i < storage.sequence;
+      i < seq;
       i++
     ) {
 
-      uint32_t id = storage.sequence - i;
+      uint32_t id = seq - i;
 
       String path =
         "/logs/session_" + String(id) + ".csv";
 
-      if (LittleFS.exists(path.c_str())) {
+      if (storage.exists(path.c_str())) {
         ids[count++] = id;
       }
     }
@@ -3381,14 +3388,14 @@ private:
     );
 
     centered(
-      "Web USB installer not yet available.",
+      "OTA updates available via web UI.",
       160,
       175,
-      AMBER
+      GREEN
     );
 
     centered(
-      "Wireless updates disabled.",
+      "Upload .bin under /api/update.",
       160,
       195,
       MUTED

@@ -541,11 +541,16 @@ private:
       return;
     }
 
-    // Limit burst size per update so button pulses stay short.
-    if (delta > CTRL_MAX_STEP_C) {
-      clamped = hw.estimatedSetpoint + CTRL_MAX_STEP_C;
-    } else if (delta < -CTRL_MAX_STEP_C) {
-      clamped = hw.estimatedSetpoint - CTRL_MAX_STEP_C;
+    // Limit burst size per update during normal tracking so button
+    // pulses stay short, but allow dropping straight to minSp when
+    // actively cooling to avoid multi-step shutdown delay.
+    bool fastCoolDrop = coolingStage && current > target + 2.0f && clamped == minSp;
+    if (!fastCoolDrop) {
+      if (delta > CTRL_MAX_STEP_C) {
+        clamped = hw.estimatedSetpoint + CTRL_MAX_STEP_C;
+      } else if (delta < -CTRL_MAX_STEP_C) {
+        clamped = hw.estimatedSetpoint - CTRL_MAX_STEP_C;
+      }
     }
 
     if (hw.startStockMove(clamped)) {

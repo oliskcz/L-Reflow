@@ -15,6 +15,15 @@ WebInterface web;
 
 bool displayReady = false;
 
+TaskHandle_t webTaskHandle = nullptr;
+
+void webTask(void*) {
+  for (;;) {
+    web.update();
+    vTaskDelay(pdMS_TO_TICKS(5));
+  }
+}
+
 uint32_t lastSensor = 0;
 uint32_t lastRender = 0;
 
@@ -88,6 +97,19 @@ void setup() {
     profiles
   );
 
+  // Run the HTTP server and Wi-Fi portal on Core 0 so file
+  // downloads and OTA uploads never block the display, buttons,
+  // sensor sampling, or stock controller pulses on Core 1.
+  xTaskCreatePinnedToCore(
+    webTask,
+    "web",
+    8192,
+    nullptr,
+    1,
+    &webTaskHandle,
+    0
+  );
+
   ui.setupPassword = web.password;
 
   if (displayReady) {
@@ -130,8 +152,6 @@ void loop() {
       hardware.sampleTemperature(now);
     }
 
-    web.update();
-
     delay(50);
 
     return;
@@ -164,9 +184,9 @@ void loop() {
         ui.showMessage("CANCELLED - VERIFY STOCK SET");
       } else {
         // Automated post-run cooldown move: finish cleanly with ENT
-        // so setpoint sync is preserved.
+        // so setpoint sync is preserved, and warn that plate may be hot.
         hardware.finishStockEarly();
-        ui.showMessage("HEATER MOVE STOPPED");
+        ui.showMessage("HEATER MOVE STOPPED - MAY BE HOT");
       }
     }
 
@@ -227,8 +247,6 @@ void loop() {
   }
 
   if (hardware.stockBusy) return;
-
-  web.update();
 
   ui.portalActive = web.portalActive;
 
@@ -328,6 +346,8 @@ void openProcess(
       1800, (float)ui.preheatTarget
     };
   } else {
+    ProfileManager::Lock lock(profiles.mutex);
+
     int index = profiles.first(mode);
 
     if (
@@ -824,6 +844,8 @@ void handleKey(Key key) {
 // if any point would leave 0-400 C, or if a reflow peak
 // would fall below the alloy liquidus.
 int profileCountForMode(Mode mode) {
+  ProfileManager::Lock lock(profiles.mutex);
+
   int total = 0;
 
   for (int i = 0; i < profiles.count; i++) {
@@ -889,11 +911,12 @@ int sessionIdAt(int index) {
   }
 
   int found = 0;
+  uint32_t seq = storage.getSequence();
 
-  for (uint32_t id = storage.sequence; id > 0; id--) {
+  for (uint32_t id = seq; id > 0; id--) {
     String path = storage.makeLogPath(id);
 
-    if (!LittleFS.exists(path.c_str())) {
+    if (!storage.exists(path.c_str())) {
       continue;
     }
 
@@ -919,28 +942,6 @@ void handleProcessKey(Key key) {
         RunState::STOPPED,
         &hardware
       );
-    }
-
-    return;
-  }
-
-  if (runtime.state == RunState::CONFIRM) {
-    if (key == Key::BACK) {
-      runtime.cancelConfirmation();
-    }
-
-    if (key == Key::OK) {
-      if (
-        runtime.start(
-          millis(),
-          hardware,
-          storage
-        )
-      ) {
-        ui.previewEditing = false;
-      } else {
-        ui.showMessage("CHECK TEMPERATURE SENSOR");
-      }
     }
 
     return;
@@ -1098,11 +1099,21 @@ void handleProcessKey(Key key) {
       return;
     }
 
-    int next = profiles.next(
-      ui.selectedProfile,
-      runtime.mode,
-      direction
-    );
+    int next = -1;
+    Profile nextProfile;
+
+    {
+      ProfileManager::Lock lock(profiles.mutex);
+      next = profiles.next(
+        ui.selectedProfile,
+        runtime.mode,
+        direction
+      );
+
+      if (next >= 0) {
+        nextProfile = profiles.items[next];
+      }
+    }
 
     if (next >= 0) {
       ui.selectedProfile = next;
@@ -1110,12 +1121,12 @@ void handleProcessKey(Key key) {
 
       runtime.preview(
         runtime.mode,
-        profiles.items[next],
+        nextProfile,
         runtime.simulated
       );
 
       ui.showMessage(
-        profiles.items[next].name
+        nextProfile.name
       );
     }
   }

@@ -3,7 +3,7 @@
 #include <Arduino.h>
 #include <math.h>
 
-#define LYRION_VERSION "1.0.2"
+#define LYRION_VERSION "1.0.3"
 #define LYRION_DEVICE  "Lyrion S3"
 
 // ============================================================
@@ -46,6 +46,7 @@ constexpr int FAN2_PIN = -1;
 constexpr int BUZZER_PIN = -1;
 
 constexpr bool FAN_PWM_VALIDATED = true;
+constexpr uint32_t FAN_PWM_FREQ_HZ = 100;
 
 constexpr uint8_t STOCK_SET  = 15;
 constexpr uint8_t STOCK_ENT  = 16;

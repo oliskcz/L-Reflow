@@ -4,6 +4,8 @@
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include <math.h>
 #include <string.h>
 
@@ -508,6 +510,17 @@ struct Profile {
 class ProfileManager {
 
 public:
+  struct Lock {
+    SemaphoreHandle_t mtx;
+    explicit Lock(SemaphoreHandle_t m) : mtx(m) {
+      if (mtx) xSemaphoreTakeRecursive(mtx, portMAX_DELAY);
+    }
+    ~Lock() {
+      if (mtx) xSemaphoreGiveRecursive(mtx);
+    }
+  };
+
+  mutable SemaphoreHandle_t mutex = nullptr;
 
   Profile items[MAX_PROFILES];
 
@@ -520,6 +533,11 @@ public:
   // ----------------------------------------------------------
 
   void begin() {
+    if (!mutex) {
+      mutex = xSemaphoreCreateRecursiveMutex();
+    }
+
+    Lock lock(mutex);
 
     count = 0;
     factoryCount = 0;

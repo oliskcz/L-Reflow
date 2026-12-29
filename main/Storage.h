@@ -5,9 +5,24 @@
 
 #include <Preferences.h>
 #include <LittleFS.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 
 class Storage {
 public:
+  struct FsLock {
+    SemaphoreHandle_t mtx;
+    explicit FsLock(SemaphoreHandle_t m) : mtx(m) {
+      if (mtx) xSemaphoreTakeRecursive(mtx, portMAX_DELAY);
+    }
+    ~FsLock() {
+      if (mtx) xSemaphoreGiveRecursive(mtx);
+    }
+  };
+
+  mutable SemaphoreHandle_t fsMutex = nullptr;
+  volatile uint8_t activeStreams = 0;
+
   Preferences prefs;
 
   bool filesystemReady = false;
@@ -30,6 +45,10 @@ public:
   String currentLog;
 
   void begin() {
+    if (!fsMutex) {
+      fsMutex = xSemaphoreCreateRecursiveMutex();
+    }
+
     prefs.begin("lyrion", false);
 
     offset = prefs.getFloat("cal", 0);
@@ -63,6 +82,7 @@ public:
     // Mount the onboard flash filesystem, formatting it
     // automatically the first time so profiles and session
     // logs can be stored without a manual setup step.
+    FsLock lock(fsMutex);
     filesystemReady = LittleFS.begin(true);
 
     if (filesystemReady) {
@@ -71,9 +91,12 @@ public:
   }
 
   bool initializeFilesystem() {
-    if (logging) return false;
+    FsLock lock(fsMutex);
+
+    if (logging || activeStreams > 0) return false;
 
     LittleFS.end();
+    filesystemReady = false;
 
     if (!LittleFS.format()) {
       return false;
@@ -134,6 +157,8 @@ public:
   }
 
   bool saveProfiles(const ProfileManager &profiles) {
+    FsLock lock(fsMutex);
+
     if (!filesystemReady) return false;
 
     JsonDocument doc;
@@ -198,6 +223,8 @@ public:
   }
 
   void loadProfiles(ProfileManager &profiles) {
+    FsLock lock(fsMutex);
+
     if (!filesystemReady) return;
 
     const char* paths[] = {
@@ -245,6 +272,8 @@ public:
     const char* profile,
     bool simulated
   ) {
+    FsLock lock(fsMutex);
+
     if (!filesystemReady) return false;
 
     endLog("REPLACED");
@@ -297,6 +326,8 @@ public:
     uint8_t fan2,
     const char* stage
   ) {
+    FsLock lock(fsMutex);
+
     if (!logging || !logFile) return;
 
     size_t written = logFile.printf(
@@ -324,6 +355,8 @@ public:
   }
 
   void endLog(const char* reason) {
+    FsLock lock(fsMutex);
+
     if (!logging) return;
 
     if (logFile) {
@@ -339,7 +372,29 @@ public:
     return "/logs/session_" + String(id) + ".csv";
   }
 
+  bool exists(const char* path) const {
+    FsLock lock(fsMutex);
+
+    if (!filesystemReady) return false;
+
+    return LittleFS.exists(path);
+  }
+
+  bool isActiveLog(const String &path) const {
+    FsLock lock(fsMutex);
+
+    return logging && path == currentLog;
+  }
+
+  uint32_t getSequence() const {
+    FsLock lock(fsMutex);
+
+    return sequence;
+  }
+
   size_t freeBytes() const {
+    FsLock lock(fsMutex);
+
     if (!filesystemReady) return 0;
 
     return LittleFS.totalBytes() -
