@@ -100,6 +100,21 @@ OTA updates the firmware only (web UI changes in `main/data/www` still need a Li
 | Fan 1 | 2 | On/off unless `FAN_PWM_VALIDATED` is true |
 | Stock SET / ENTER / UP / DOWN | 15 / 16 / 17 / 18 | Pulsed high |
 
+## Calibration (`Tools -> Calibration`)
+
+The device includes a guided, non-softlocking 8-step checklist under `Tools -> Calibration`. You can run steps in any order, skip any step, and press `BACK` at any time to return to the checklist.
+
+1. Stock Min Limit: Set the lowest setpoint your stock hotplate controller accepts (default `50 °C`, adjustable `0–150 °C`, saved in NVS). This prevents setpoint desync when cooling down.
+2. Sync Stock Set: Enter the exact `SET` value currently shown on the stock controller's display (not the measured plate temperature). Required after reboot or manual button presses on the stock unit.
+3. Sensor Check: Verify the live ADC millivolt reading and raw temperature against room temperature.
+4. Temp Offset: Attach a reference thermocouple to the center of the plate, heat to a working temperature (`150–200 °C`), wait for `STABLE` (`|rate| <= 0.3 °C/s`), match the reference temperature, and save to NVS.
+5. Heating Rate: Record a heat-up from near ambient to ~`260 °C` and download the CSV from the web UI (`Sessions` tab) to measure dead time and max heating rate (°C/s).
+6. Passive Cool: Automatically sets the fan OFF. Cool from ~`230 °C` to measure natural overshoot and passive cooling rate.
+7. Fan Cooling: Automatically sets the fan to 100%. Repeat from ~`230 °C` to verify the fan can match your profile's cooldown slope.
+8. Step Verify: Runs the built-in `40 -> 60 -> 80 -> 40 °C` Device Test to verify closed-loop PID tracking, setpoint moves, and fan response before reflowing a real PCB.
+
+After calibration, tune `CTRL_LOOKAHEAD_S`, `CTRL_KP`, `CTRL_KI`, `CTRL_KD`, `FAN_ON_ERROR_C`, `FAN_OFF_ERROR_C`, and `FAN_FULL_ERROR_C` in `main/Config.h` if needed.
+
 ## Notes and troubleshooting
 
 - Safety: Lyrion Reflow Control does not cut mains power. The stock hotplate or oven controller remains responsible for regulation and thermal protection.
