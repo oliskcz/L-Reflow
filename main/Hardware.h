@@ -259,12 +259,12 @@ public:
     percent = min((int)percent, 100);
     uint8_t previous = fanPercent[index];
 
-    if (!FAN_PWM_VALIDATED) {
-      if (percent != 0 && percent != 100) {
+    if (!FAN_PWM_VALIDATED || !fanPwmReady[index]) {
+      fanKickUntil[index] = 0;
+      if (!FAN_PWM_VALIDATED && percent != 0 && percent != 100) {
         return false;
       }
 
-      fanKickUntil[index] = 0;
       digitalWrite(pin, percent ? HIGH : LOW);
     } else if (percent == 0) {
       fanKickUntil[index] = 0;
@@ -272,9 +272,9 @@ public:
     } else if (previous == 0 && percent < 100) {
       // Brief 100% kick-start pulse so DC fans don't stall at low PWM.
       fanKickUntil[index] = millis() + FAN_KICKSTART_MS;
-      ledcWrite(pin, 255);
+      ledcWrite(pin, FAN_PWM_MAX);
     } else if (fanKickUntil[index] == 0) {
-      ledcWrite(pin, (percent * 255UL) / 100);
+      ledcWrite(pin, fanDuty(percent));
     }
 
     fanPercent[index] = percent;
@@ -290,8 +290,8 @@ public:
       if ((int32_t)(now - fanKickUntil[i]) >= 0) {
         fanKickUntil[i] = 0;
         int pin = i == 0 ? FAN1_PIN : FAN2_PIN;
-        if (pin >= 0) {
-          ledcWrite(pin, (fanPercent[i] * 255UL) / 100);
+        if (pin >= 0 && fanPwmReady[i]) {
+          ledcWrite(pin, fanDuty(fanPercent[i]));
         }
       }
     }
@@ -491,6 +491,7 @@ private:
   int rateCount = 0;
 
   uint32_t fanKickUntil[2] = {0, 0};
+  bool fanPwmReady[2] = {false, false};
 
   uint8_t invalidStreak = 0;
   uint8_t pulseState = 0;
@@ -503,17 +504,29 @@ private:
   bool finishingEarly = false;
   uint32_t pulseStarted = 0;
 
+  static uint32_t fanDuty(uint8_t percent) {
+    return (percent * FAN_PWM_MAX) / 100UL;
+  }
+
   void setupFan(int pin) {
     if (pin < 0) return;
+
+    uint8_t index = (pin == FAN1_PIN) ? 0 : 1;
+    fanPwmReady[index] = false;
 
     digitalWrite(pin, LOW);
     pinMode(pin, OUTPUT);
 
     if (FAN_PWM_VALIDATED) {
-      if (!ledcAttach(pin, FAN_PWM_FREQ_HZ, 8)) {
-        Serial.printf("Fan PWM attach failed on pin %d (%lu Hz)\n",
-                      pin, (unsigned long)FAN_PWM_FREQ_HZ);
+      // ESP32-S3 LEDC defaults to XTAL_CLK (40 MHz). With 8-bit
+      // resolution the minimum frequency is 152.6 Hz, so 100 Hz
+      // fails ledcAttach(). 10-bit resolution lowers f_min to 38.1 Hz.
+      if (!ledcAttach(pin, FAN_PWM_FREQ_HZ, FAN_PWM_BITS)) {
+        Serial.printf("Fan PWM attach failed on pin %d (%lu Hz, %u-bit); falling back to ON/OFF\n",
+                      pin, (unsigned long)FAN_PWM_FREQ_HZ, FAN_PWM_BITS);
+        digitalWrite(pin, LOW);
       } else {
+        fanPwmReady[index] = true;
         ledcWrite(pin, 0);
       }
     }

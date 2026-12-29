@@ -76,9 +76,9 @@ void setup() {
   ui.manualTarget =
     hardware.estimatedSetpoint;
 
-  displayReady = ui.begin();
   ui.setTheme(storage.themeIndex);
   ui.showHints = storage.showHints;
+  displayReady = ui.begin();
   ui.setBrightness(storage.brightness);
   ui.setLang(storage.langIndex);
 

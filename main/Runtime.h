@@ -340,10 +340,11 @@ public:
 
     if (continuous) {
       // Span the selected graph window with the fixed
-      // sample buffer (600 s window -> 1000 ms).
+      // sample buffer (600 s window -> 1000 ms), without
+      // logging faster than the ADC refresh rate.
       interval = max(
-        100UL,
-        durationS() * 1000UL / GRAPH_CAPACITY
+        (unsigned long)SENSOR_INTERVAL_MS,
+        (unsigned long)(durationS() * 1000UL / GRAPH_CAPACITY)
       );
     } else if (durationS() > 3600) {
       interval = 5000;
